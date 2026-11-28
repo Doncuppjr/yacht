@@ -530,7 +530,7 @@ static struct {
 static uint32_t last_motion_poll_ms;
 static bool motion_trace_running;
 static struct {
-    uint32_t applied, fast, stale, field, acceleration, dip, inactive;
+    uint32_t applied, fast, stale, field, acceleration, dip, held, inactive;
 } magnetic_window;
 #endif
 #endif
@@ -616,16 +616,17 @@ static void usb_commands(void)
                                  angles->fused_cd >= 0;
             printk("YHT ms=%u imu=%u peak=%u gx=%d gy=%d gz=%d accel=%d gravity=%d "
                    "roll=%d pitch=%d yaw=%d ar=%d ap=%d mag_used=%u mag_fast=%u "
-                   "mag_stale=%u mag_field=%u mag_accel=%u mag_dip=%u mag_other=%u "
-                   "heading_valid=%d mag=%d imu_yaw=%d fused=%d residual=%d slew=%d\n",
+                   "mag_stale=%u mag_field=%u mag_accel=%u mag_dip=%u mag_held=%u mag_other=%u "
+                   "heading_valid=%d mag=%d imu_yaw=%d fused=%d residual=%d slew=%d mag_weight=%d\n",
                    last_motion_poll_ms, motion.samples, motion.gyro_peak_cdps,
                    motion.gyro_x_cdps, motion.gyro_y_cdps, motion.gyro_z_cdps,
                    motion.accel_mg, motion.gravity_error_milli, motion.roll_cd,
                    motion.pitch_cd, motion.yaw_cd, motion.accel_roll_corr_udeg,
                    motion.accel_pitch_corr_udeg, magnetic_window.applied, magnetic_window.fast,
                    magnetic_window.stale, magnetic_window.field, magnetic_window.acceleration,
-                   magnetic_window.dip, magnetic_window.inactive, heading_valid, angles->magnetic_cd,
-                   angles->imu_cd, angles->fused_cd, angles->residual_cd, angles->slew_cdps);
+                   magnetic_window.dip, magnetic_window.held, magnetic_window.inactive,
+                   heading_valid, angles->magnetic_cd, angles->imu_cd, angles->fused_cd,
+                   angles->residual_cd, angles->slew_cdps, angles->weight_pct);
             memset(&magnetic_window, 0, sizeof(magnetic_window));
 #endif
         } else if (!strcmp(command, "MAGON") || !strcmp(command, "MAGOFF")) {
@@ -846,9 +847,13 @@ int main(void)
                         }
                     }
 #endif
+                    if (result != MAG_NO_SAMPLE && result != MAG_VALID) {
+                        orientation_suspend_compass();
+                    }
                     if (result == MAG_VALID) {
-                        bool slow = orientation_speed(gyro) < 0.7f;
-                        bool assist = magnetic_assist && slow;
+                        float speed = orientation_speed(gyro);
+                        bool slow = speed < 0.6981317f;
+                        float weight = orientation_compass_weight(accel, speed);
                         struct heading_comparison *angles = trace && (slow || heading_trace.sequence)
                                                                  ? &heading_trace.angles : NULL;
                         if (angles) {
@@ -858,20 +863,22 @@ int main(void)
                             heading_trace.imu_ms = orientation_ms;
                             heading_trace.slow = slow;
                         }
-                        bool accepted = (assist || angles) &&
-                                        orientation_correct_heading(field, magnetic_dt, assist, angles);
+                        float applied = orientation_correct_heading(field, magnetic_dt,
+                                                                   magnetic_assist, weight, angles);
 #ifdef YACHT_MOTION_TRACE
                         if (motion_trace_running) {
                             if (!slow) {
                                 magnetic_window.fast++;
-                            } else if (accepted && assist) {
+                            } else if (applied > 0.0f) {
                                 magnetic_window.applied++;
+                            } else if (magnetic_assist) {
+                                magnetic_window.held++;
                             } else {
                                 magnetic_window.inactive++;
                             }
                         }
 #endif
-                        if (accepted && assist) {
+                        if (applied > 0.0f) {
                             magnetic_used++;
 #ifdef YACHT_MAG_STEP_TEST
                             step_last_valid_ms = current_ms;

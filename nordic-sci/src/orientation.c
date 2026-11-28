@@ -32,11 +32,12 @@ struct motion_reading orientation_read_motion(bool enabled)
 static struct vector heading_reference;
 static bool heading_ready;
 static float applied_heading_correction;
+static float heading_weight;
 #ifdef YACHT_MAG_STEP_TEST
 static struct quaternion test_attitude;
 static struct yaw_step_reading test_reading;
 static bool test_active;
-static void measure_yaw_step(struct vector field, float dt, float live_error);
+static void measure_yaw_step(struct vector field, float dt, float live_error, float weight);
 #endif
 #endif
 
@@ -207,6 +208,7 @@ void orientation_clear_heading(void)
 {
     heading_ready = false;
     applied_heading_correction = 0.0f;
+    heading_weight = 0.0f;
 #ifdef YACHT_MAG_STEP_TEST
     orientation_stop_yaw_step();
 #endif
@@ -263,26 +265,60 @@ static struct quaternion yaw_correction(struct quaternion attitude, float half_s
     });
 }
 
-bool orientation_correct_heading(struct vector field, float dt, bool assist,
-                                 struct heading_comparison *comparison)
+void orientation_suspend_compass(void)
+{
+    heading_weight = 0.0f;
+}
+
+static float confidence_between(float value, float zero, float full)
+{
+    float fraction = CLAMP((value - zero) / (full - zero), 0.0f, 1.0f);
+    return fraction * fraction * (3.0f - 2.0f * fraction);
+}
+
+float orientation_compass_weight(struct vector accel, float speed)
+{
+    /* Compass-to-horizontal projection becomes sensitive to tilt and
+     * acceleration errors. Preserve full authority near the centered pose. */
+    const float tilt_cos = 1 - 2 * (q.x * q.x + q.y * q.y);
+    float tilt = confidence_between(tilt_cos, 0.9396926f, 0.9945219f); /* 20 to 6 degrees */
+    float turn = confidence_between(speed, 0.6981317f, 0.2094395f); /* 40 to 12 degrees/s */
+    float horizontal_weight = tilt * turn;
+    if (horizontal_weight <= 0.0f) {
+        return 0.0f;
+    }
+    struct vector up = rotate(q, rotate(offset, accel));
+    float length = sqrtf(up.x * up.x + up.y * up.y + up.z * up.z);
+    float agreement = length > 0.0f ? up.z / length : 0.0f;
+    /* Gravity disagreement from 1.5 to 5 degrees fades the compass out. */
+    return horizontal_weight * confidence_between(agreement, 0.9961947f, 0.9996573f);
+}
+
+float orientation_correct_heading(struct vector field, float dt, bool assist, float weight,
+                                  struct heading_comparison *comparison)
 {
     /* Work in the recentered world frame and correct about gravity only. */
     struct vector world = rotate(q, rotate(offset, field));
     if (world.x * world.x + world.y * world.y < 0.15f * 0.15f) {
-        return false;
+        heading_weight = 0.0f;
+        return 0.0f;
     }
+    /* Drop authority immediately; restore it over several clean samples. */
+    heading_weight = weight <= heading_weight ? weight
+                   : heading_weight + (weight - heading_weight) * dt / (0.25f + dt);
     if (!heading_ready) {
-        if (!assist && !comparison) {
-            return false;
+        if (heading_weight < 0.8f || (!assist && !comparison)) {
+            return 0.0f;
         }
         heading_reference = world;
         heading_ready = true;
     }
+    float applied_weight = assist ? heading_weight : 0.0f;
     float error = magnetic_error(world);
-    float rate = assist ? correction_rate(error) : 0.0f;
+    float rate = applied_weight * correction_rate(error);
 #ifdef YACHT_MAG_STEP_TEST
     if (assist && test_active) {
-        measure_yaw_step(field, dt, error);
+        measure_yaw_step(field, dt, error, applied_weight);
     }
 #endif
     if (comparison) {
@@ -298,13 +334,14 @@ bool orientation_correct_heading(struct vector field, float dt, bool assist,
             comparison->imu_error_cd = difference_cd(comparison->magnetic_cd, comparison->imu_cd);
             comparison->correction_cd = (int)lroundf(applied_heading_correction * CENTIDEGREES_PER_RAD);
             comparison->slew_cdps = (int)lroundf(-rate * CENTIDEGREES_PER_RAD);
+            comparison->weight_pct = (int)lroundf(applied_weight * 100);
         }
     }
     if (rate != 0.0f) {
         q = yaw_correction(q, 0.5f * dt * rate);
         applied_heading_correction -= dt * rate;
     }
-    return true;
+    return applied_weight;
 }
 #ifdef YACHT_MAG_STEP_TEST
 bool orientation_start_yaw_step(void)
@@ -325,11 +362,11 @@ void orientation_stop_yaw_step(void)
     test_active = false;
 }
 
-static void measure_yaw_step(struct vector field, float dt, float live_error)
+static void measure_yaw_step(struct vector field, float dt, float live_error, float weight)
 {
     struct vector leveled = rotate(offset, field);
     float error = magnetic_error(rotate(test_attitude, leveled));
-    float rate = correction_rate(error);
+    float rate = weight * correction_rate(error);
     test_reading.samples++;
     test_reading.residual_cd = (int)lroundf(-error * CENTIDEGREES_PER_RAD);
     test_reading.live_residual_cd = (int)lroundf(-live_error * CENTIDEGREES_PER_RAD);

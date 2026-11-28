@@ -21,10 +21,13 @@ struct heading_comparison {
     int imu_error_cd;
     int correction_cd;
     int slew_cdps;
+    int weight_pct;
 };
 
-bool orientation_correct_heading(struct vector field, float dt, bool assist,
-                                 struct heading_comparison *comparison);
+float orientation_compass_weight(struct vector accel, float speed);
+void orientation_suspend_compass(void);
+float orientation_correct_heading(struct vector field, float dt, bool assist, float weight,
+                                  struct heading_comparison *comparison);
 void orientation_clear_heading(void);
 int orientation_magnetic_heading(void);
 #ifdef YACHT_MAG_STEP_TEST

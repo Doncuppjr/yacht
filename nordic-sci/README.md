@@ -55,10 +55,13 @@ centidegrees for the recentered forward axis when the reference is established.
 D2 and `CENTER` still set the user's forward direction for trainer yaw.
 Once the tracker is steady, the first valid compass sample anchors that
 direction to the local magnetic field. The gyro still tracks fast turns at
-200 Hz. The compass steers yaw slowly, up to 2°/s, and samples with stale
-data, unexpected field strength or inclination, rapid rotation or
-acceleration are skipped. Heading is relative to magnetic north and can be
-wrong near local magnetic interference.
+200 Hz. The compass steers yaw up to 2°/s near the centered pose. Its
+authority fades between 6° and 20° of tilt from center, between 12°/s
+and 40°/s of rotation, and between 1.5° and 5° of disagreement with the
+predicted gravity direction. Stale readings and unexpected field strength,
+inclination, or acceleration suspend correction. Clean samples restore
+authority gradually with a 0.25 s time constant. Heading is relative to
+magnetic north and can be wrong near local magnetic interference.
 
 ### Measure yaw drift and correction
 
@@ -81,8 +84,9 @@ field projected using the current IMU tilt. The CSV records the remaining
 heading error, the cumulative correction and the requested correction slew.
 Positive angles and slew are clockwise. Invalid or disturbed field readings
 do not enter the heading comparison. Samples taken during fast motion can
-still be observed when they pass the field and gravity checks, though yaw
-correction is suspended.
+still be observed when they pass the field and gravity checks. The motion
+trace reports the currently applied compass weight in percent and counts
+otherwise good samples held back by the weighting.
 
 The timestamp skew is the IMU state time minus the magnetometer bus-read
 time. It measures the alignment of measurements on YACHT's clock.

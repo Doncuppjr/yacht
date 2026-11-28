@@ -30,7 +30,7 @@ MOUNT_PHASES = (
     (44, 53, "forward_return"),
 )
 MAG_COUNTS = ("mag_used", "mag_fast", "mag_stale", "mag_field",
-              "mag_accel", "mag_dip", "mag_other")
+              "mag_accel", "mag_dip", "mag_held", "mag_other")
 
 
 def capture(device, output, phases):
@@ -68,7 +68,7 @@ def summarize(rows):
         window = [row for row in rows if row["phase"] == phase]
         if not window:
             continue
-        counts = {key: sum(row[key] for row in window) for key in MAG_COUNTS}
+        counts = {key: sum(row.get(key, 0) for row in window) for key in MAG_COUNTS}
         compass_samples = sum(counts.values())
         used = [row for row in window if row["mag_used"] and row["heading_valid"]]
         summary[phase] = {
