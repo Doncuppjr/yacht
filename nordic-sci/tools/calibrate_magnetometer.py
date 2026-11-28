@@ -85,7 +85,8 @@ def fit(samples):
     _, values, vt = np.linalg.svd(np.column_stack((dot_terms, np.ones(len(up)))),
                                   full_matrices=False)
     candidate = vt[-1, :9].reshape(3, 3)
-    if values[-2] < 0.05 * values[0]:
+    # Look for one well-separated null direction as well as broad excitation.
+    if values[-2] < 0.025 * values[0] or values[-2] < 4 * values[-1]:
         raise ValueError("sensor alignment is ambiguous; vary roll, pitch and yaw together")
     if np.linalg.det(candidate) < 0:
         candidate = -candidate
