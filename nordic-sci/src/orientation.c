@@ -15,6 +15,12 @@ static struct vector bias;
 static struct vector heading_reference;
 static bool heading_ready;
 static float applied_heading_correction;
+#ifdef YACHT_MAG_STEP_TEST
+static struct quaternion test_attitude;
+static struct yaw_step_reading test_reading;
+static bool test_active;
+static void measure_yaw_step(struct vector field, float dt, float live_error);
+#endif
 #endif
 
 static struct quaternion normalized(struct quaternion a)
@@ -81,12 +87,10 @@ static uint16_t channel(float angle)
     return CLAMP((int)(1500.0f + angle * (512.0f / 3.14159265359f)), 988, 2012);
 }
 
-void orientation_update(struct vector g, struct vector a, float dt, uint16_t channels[3])
+static struct quaternion integrate(struct quaternion attitude, struct vector g,
+                                   struct vector a, float dt)
 {
-    g = rotate(offset, corrected(g));
-    a = rotate(offset, a);
-
-    const float w = q.w, x = q.x, y = q.y, z = q.z;
+    const float w = attitude.w, x = attitude.x, y = attitude.y, z = attitude.z;
     struct quaternion rate = {
         -(x * g.x + y * g.y + z * g.z) / 2,
         (w * g.x + y * g.z - z * g.y) / 2,
@@ -111,13 +115,24 @@ void orientation_update(struct vector g, struct vector a, float dt, uint16_t cha
         rate.y -= 0.025f * gradient.y;
         rate.z -= 0.025f * gradient.z;
     }
-    q = normalized((struct quaternion){
+    return normalized((struct quaternion){
         w + rate.w * dt,
         x + rate.x * dt,
         y + rate.y * dt,
         z + rate.z * dt,
     });
+}
 
+void orientation_update(struct vector g, struct vector a, float dt, uint16_t channels[3])
+{
+    g = rotate(offset, corrected(g));
+    a = rotate(offset, a);
+    q = integrate(q, g, a, dt);
+#ifdef YACHT_MAG_STEP_TEST
+    if (test_active) {
+        test_attitude = integrate(test_attitude, g, a, dt);
+    }
+#endif
     channels[0] = channel(atan2f(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y)));
     channels[1] = channel(asinf(CLAMP(2 * (q.w * q.y - q.x * q.z), -1.0f, 1.0f)));
     channels[2] = channel(atan2f(2 * (q.x * q.y + q.w * q.z), 1 - 2 * (q.y * q.y + q.z * q.z)));
@@ -128,6 +143,9 @@ void orientation_clear_heading(void)
 {
     heading_ready = false;
     applied_heading_correction = 0.0f;
+#ifdef YACHT_MAG_STEP_TEST
+    orientation_stop_yaw_step();
+#endif
 }
 
 #define CENTIDEGREES_PER_RAD (18000.0f / 3.14159265359f)
@@ -159,6 +177,28 @@ int orientation_magnetic_heading(void)
     return bearing_cd(heading_angle(forward));
 }
 
+static float magnetic_error(struct vector world)
+{
+    return atan2f(world.x * heading_reference.y - world.y * heading_reference.x,
+                  world.x * heading_reference.x + world.y * heading_reference.y);
+}
+
+static float correction_rate(float error)
+{
+    /* 8 s time constant, capped at 2 degrees/s. The gyro handles motion. */
+    return CLAMP(error / 8.0f, -0.0349066f, 0.0349066f);
+}
+
+static struct quaternion yaw_correction(struct quaternion attitude, float half_step)
+{
+    return normalized((struct quaternion){
+        attitude.w - half_step * attitude.z,
+        attitude.x - half_step * attitude.y,
+        attitude.y + half_step * attitude.x,
+        attitude.z + half_step * attitude.w,
+    });
+}
+
 bool orientation_correct_heading(struct vector field, float dt, bool assist,
                                  struct heading_comparison *comparison)
 {
@@ -174,10 +214,13 @@ bool orientation_correct_heading(struct vector field, float dt, bool assist,
         heading_reference = world;
         heading_ready = true;
     }
-    float error = atan2f(world.x * heading_reference.y - world.y * heading_reference.x,
-                         world.x * heading_reference.x + world.y * heading_reference.y);
-    /* 8 s time constant, capped at 2 degrees/s. The gyro handles motion. */
-    float rate = assist ? CLAMP(error / 8.0f, -0.0349066f, 0.0349066f) : 0.0f;
+    float error = magnetic_error(world);
+    float rate = assist ? correction_rate(error) : 0.0f;
+#ifdef YACHT_MAG_STEP_TEST
+    if (assist && test_active) {
+        measure_yaw_step(field, dt, error);
+    }
+#endif
     if (comparison) {
         struct vector forward = rotate(q, (struct vector){1, 0, 0});
         if (forward.x * forward.x + forward.y * forward.y >= 0.01f) {
@@ -194,15 +237,45 @@ bool orientation_correct_heading(struct vector field, float dt, bool assist,
         }
     }
     if (rate != 0.0f) {
-        float half_step = 0.5f * dt * rate;
-        q = normalized((struct quaternion){
-            q.w - half_step * q.z,
-            q.x - half_step * q.y,
-            q.y + half_step * q.x,
-            q.z + half_step * q.w,
-        });
+        q = yaw_correction(q, 0.5f * dt * rate);
         applied_heading_correction -= dt * rate;
     }
     return true;
 }
+#ifdef YACHT_MAG_STEP_TEST
+bool orientation_start_yaw_step(void)
+{
+    if (!heading_ready) {
+        return false;
+    }
+    /* A clockwise 45-degree bearing offset in a shadow estimator only.
+     * tan(-45 degrees / 2) sets the exact rotation after normalization. */
+    test_attitude = yaw_correction(q, -0.41421356237f);
+    test_reading = (struct yaw_step_reading){0};
+    test_active = true;
+    return true;
+}
+
+void orientation_stop_yaw_step(void)
+{
+    test_active = false;
+}
+
+static void measure_yaw_step(struct vector field, float dt, float live_error)
+{
+    struct vector leveled = rotate(offset, field);
+    float error = magnetic_error(rotate(test_attitude, leveled));
+    float rate = correction_rate(error);
+    test_reading.samples++;
+    test_reading.residual_cd = (int)lroundf(-error * CENTIDEGREES_PER_RAD);
+    test_reading.live_residual_cd = (int)lroundf(-live_error * CENTIDEGREES_PER_RAD);
+    test_reading.slew_cdps = (int)lroundf(-rate * CENTIDEGREES_PER_RAD);
+    test_attitude = yaw_correction(test_attitude, 0.5f * dt * rate);
+}
+
+struct yaw_step_reading orientation_read_yaw_step(void)
+{
+    return test_reading;
+}
+#endif
 #endif

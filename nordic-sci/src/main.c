@@ -511,6 +511,16 @@ static bool magnetic_assist = true;
 static uint32_t magnetic_used;
 static uint32_t mag_trace_start;
 static bool mag_trace_requested;
+#ifdef YACHT_MAG_STEP_TEST
+static uint32_t step_started_ms, step_sample_ms, step_last_valid_ms;
+static bool step_running;
+
+static void stop_step(void)
+{
+    step_running = false;
+    orientation_stop_yaw_step();
+}
+#endif
 static struct {
     struct heading_comparison angles;
     uint32_t sequence, mag_ms, imu_ms;
@@ -565,8 +575,35 @@ static void usb_commands(void)
                    angles->magnetic_cd, angles->imu_cd, angles->fused_cd,
                    angles->residual_cd, angles->imu_error_cd, angles->correction_cd,
                    angles->slew_cdps);
+#ifdef YACHT_MAG_STEP_TEST
+        } else if (!strcmp(command, "MAGSTEP")) {
+            uint32_t now_ms = k_uptime_get_32();
+            if (!step_running && magnetic_assist && step_last_valid_ms &&
+                now_ms - step_last_valid_ms < 100 && orientation_start_yaw_step()) {
+                step_started_ms = now_ms;
+                step_sample_ms = now_ms;
+                step_running = true;
+                printk("YMAGSTEP started=1 offset_cd=4500\n");
+            } else {
+                printk("YMAGSTEP started=0 offset_cd=0\n");
+            }
+        } else if (!strcmp(command, "MAGSTEP?")) {
+            struct yaw_step_reading reading = orientation_read_yaw_step();
+            printk("YMAGSTEPSAMPLE active=%d sample_ms=%u samples=%u residual_cd=%d "
+                   "live_residual_cd=%d slew_cdps=%d\n",
+                   step_running, step_sample_ms - step_started_ms, reading.samples,
+                   reading.residual_cd, reading.live_residual_cd, reading.slew_cdps);
+        } else if (!strcmp(command, "MAGSTEPSTOP")) {
+            stop_step();
+            printk("YMAGSTEP stopped=1\n");
+#endif
         } else if (!strcmp(command, "MAGON") || !strcmp(command, "MAGOFF")) {
             magnetic_assist = !strcmp(command, "MAGON");
+#ifdef YACHT_MAG_STEP_TEST
+            if (!magnetic_assist) {
+                stop_step();
+            }
+#endif
             printk("YMAGSTAT calibrated=1 enabled=%d used=%u heading_cd=%d\n",
                    magnetic_assist, magnetic_used, orientation_magnetic_heading());
 #endif
@@ -715,6 +752,10 @@ int main(void)
                     orientation_recenter(accel);
 #ifdef YACHT_MAG_CALIBRATED
                     heading_trace.sequence = 0;
+#ifdef YACHT_MAG_STEP_TEST
+                    step_last_valid_ms = 0;
+                    stop_step();
+#endif
 #endif
                 }
             } else {
@@ -724,6 +765,10 @@ int main(void)
                     orientation_recenter(accel);
 #ifdef YACHT_MAG_CALIBRATED
                     heading_trace.sequence = 0;
+#ifdef YACHT_MAG_STEP_TEST
+                    step_last_valid_ms = 0;
+                    stop_step();
+#endif
 #endif
                     moving = false;
                     quiet_samples = 0;
@@ -765,9 +810,20 @@ int main(void)
                         if ((assist || angles) &&
                             orientation_correct_heading(field, magnetic_dt, assist, angles) && assist) {
                             magnetic_used++;
+#ifdef YACHT_MAG_STEP_TEST
+                            step_last_valid_ms = current_ms;
+                            if (step_running) {
+                                step_sample_ms = current_ms;
+                            }
+#endif
                         }
                     }
                 }
+#ifdef YACHT_MAG_STEP_TEST
+                if (step_running && current_ms - step_started_ms >= 75000) {
+                    stop_step();
+                }
+#endif
                 orientation_ms = current_ms;
 #endif
                 orientation_update(gyro, accel, dt, channels);

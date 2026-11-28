@@ -27,6 +27,17 @@ bool orientation_correct_heading(struct vector field, float dt, bool assist,
                                  struct heading_comparison *comparison);
 void orientation_clear_heading(void);
 int orientation_magnetic_heading(void);
+#ifdef YACHT_MAG_STEP_TEST
+struct yaw_step_reading {
+    uint32_t samples;
+    int residual_cd;
+    int live_residual_cd;
+    int slew_cdps;
+};
+bool orientation_start_yaw_step(void);
+void orientation_stop_yaw_step(void);
+struct yaw_step_reading orientation_read_yaw_step(void);
+#endif
 #endif
 struct vector orientation_simulated_gyro(float roll_rate);
 float orientation_speed(struct vector gyro);

@@ -89,6 +89,21 @@ time. It measures the alignment of measurements on YACHT's clock.
 Characterizing sensor conversion lag or end-to-end trainer latency
 requires a separate timing test.
 
+### Measure recovery from a known yaw error
+
+In a calibrated bench build, add `-DYACHT_MAG_STEP_TEST=ON` to the CMake
+options. With YACHT stationary and accepting compass samples, run:
+
+```sh
+python3 nordic-sci/tools/measure_heading_step.py heading-step.csv --port /dev/ttyACM0
+```
+
+The command starts a second estimator at a known 45° offset. The shadow
+estimator uses the same live sensors, quality gates and correction code as
+the trainer estimator. The trainer channels continue using the live
+estimator. The tool records about 65 seconds and reports the peak slew,
+time to reach several thresholds, and the residual near one minute.
+
 ## Status LEDs
 
 The XIAO Sense RGB LEDs use the same colors and cadence as Nordic ANCHOR.
