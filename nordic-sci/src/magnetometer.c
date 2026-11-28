@@ -110,7 +110,7 @@ K_THREAD_DEFINE(yacht_magnetometer, 1024, read_magnetometer, NULL, NULL, NULL,
 #include <math.h>
 
 bool magnetometer_heading_sample(struct vector accel, uint32_t *sequence,
-                                 struct vector *field, float *dt)
+                                 struct vector *field, float *dt, uint32_t *time_ms)
 {
     struct magnetic_sample sample = magnetometer_latest();
     if (!sample.sequence || sample.sequence == *sequence) {
@@ -146,6 +146,7 @@ bool magnetometer_heading_sample(struct vector accel, uint32_t *sequence,
     }
     *field = (struct vector){corrected[0], corrected[1], corrected[2]};
     *dt = MIN(samples_elapsed, 2U) * 0.020f;
+    *time_ms = sample.time_ms;
     return true;
 }
 #endif

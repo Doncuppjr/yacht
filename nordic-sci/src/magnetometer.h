@@ -17,7 +17,7 @@ struct magnetic_sample magnetometer_latest(void);
 
 #ifdef YACHT_MAG_CALIBRATED
 bool magnetometer_heading_sample(struct vector accel, uint32_t *sequence,
-                                 struct vector *field, float *dt);
+                                 struct vector *field, float *dt, uint32_t *time_ms);
 #endif
 
 #endif

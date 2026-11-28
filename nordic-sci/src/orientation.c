@@ -14,6 +14,7 @@ static struct vector bias;
 #ifdef YACHT_MAG_CALIBRATED
 static struct vector heading_reference;
 static bool heading_ready;
+static float applied_heading_correction;
 #endif
 
 static struct quaternion normalized(struct quaternion a)
@@ -126,25 +127,40 @@ void orientation_update(struct vector g, struct vector a, float dt, uint16_t cha
 void orientation_clear_heading(void)
 {
     heading_ready = false;
+    applied_heading_correction = 0.0f;
+}
+
+#define CENTIDEGREES_PER_RAD (18000.0f / 3.14159265359f)
+
+static int bearing_cd(float radians)
+{
+    int wrapped = (int)lroundf(radians * CENTIDEGREES_PER_RAD) % 36000;
+    return wrapped < 0 ? wrapped + 36000 : wrapped;
+}
+
+static int difference_cd(int first, int second)
+{
+    return (first - second + 54000) % 36000 - 18000;
+}
+
+static float heading_angle(struct vector forward)
+{
+    /* Compass bearings increase clockwise about the up axis. */
+    return atan2f(heading_reference.y, heading_reference.x) - atan2f(forward.y, forward.x);
 }
 
 /* Magnetic heading in centidegrees, or -1 before the reference is acquired. */
 int orientation_magnetic_heading(void)
 {
-    if (!heading_ready) {
-        return -1;
-    }
     struct vector forward = rotate(q, (struct vector){1, 0, 0});
-    if (forward.x * forward.x + forward.y * forward.y < 0.01f) {
+    if (!heading_ready || forward.x * forward.x + forward.y * forward.y < 0.01f) {
         return -1;
     }
-    float yaw = atan2f(forward.y, forward.x);
-    float north = atan2f(heading_reference.y, heading_reference.x);
-    /* Compass bearings increase clockwise about the up axis. */
-    return ((int)lroundf((north - yaw) * (18000.0f / 3.14159265359f)) + 36000) % 36000;
+    return bearing_cd(heading_angle(forward));
 }
 
-bool orientation_correct_heading(struct vector field, float dt)
+bool orientation_correct_heading(struct vector field, float dt, bool assist,
+                                 struct heading_comparison *comparison)
 {
     /* Work in the recentered world frame and correct about gravity only. */
     struct vector world = rotate(q, rotate(offset, field));
@@ -152,20 +168,41 @@ bool orientation_correct_heading(struct vector field, float dt)
         return false;
     }
     if (!heading_ready) {
+        if (!assist && !comparison) {
+            return false;
+        }
         heading_reference = world;
         heading_ready = true;
-        return true;
     }
     float error = atan2f(world.x * heading_reference.y - world.y * heading_reference.x,
                          world.x * heading_reference.x + world.y * heading_reference.y);
     /* 8 s time constant, capped at 2 degrees/s. The gyro handles motion. */
-    float half_step = 0.5f * dt * CLAMP(error / 8.0f, -0.0349066f, 0.0349066f);
-    q = normalized((struct quaternion){
-        q.w - half_step * q.z,
-        q.x - half_step * q.y,
-        q.y + half_step * q.x,
-        q.z + half_step * q.w,
-    });
+    float rate = assist ? CLAMP(error / 8.0f, -0.0349066f, 0.0349066f) : 0.0f;
+    if (comparison) {
+        struct vector forward = rotate(q, (struct vector){1, 0, 0});
+        if (forward.x * forward.x + forward.y * forward.y >= 0.01f) {
+            float bearing = heading_angle(forward);
+            comparison->fused_cd = bearing_cd(bearing);
+            comparison->magnetic_cd = bearing_cd(bearing - error);
+            /* The six-axis integration is invariant under a world-Z rotation.
+             * Removing the accumulated yaw feedback reconstructs the IMU-only yaw. */
+            comparison->imu_cd = bearing_cd(bearing - applied_heading_correction);
+            comparison->residual_cd = difference_cd(comparison->magnetic_cd, comparison->fused_cd);
+            comparison->imu_error_cd = difference_cd(comparison->magnetic_cd, comparison->imu_cd);
+            comparison->correction_cd = (int)lroundf(applied_heading_correction * CENTIDEGREES_PER_RAD);
+            comparison->slew_cdps = (int)lroundf(-rate * CENTIDEGREES_PER_RAD);
+        }
+    }
+    if (rate != 0.0f) {
+        float half_step = 0.5f * dt * rate;
+        q = normalized((struct quaternion){
+            q.w - half_step * q.z,
+            q.x - half_step * q.y,
+            q.y + half_step * q.x,
+            q.z + half_step * q.w,
+        });
+        applied_heading_correction -= dt * rate;
+    }
     return true;
 }
 #endif

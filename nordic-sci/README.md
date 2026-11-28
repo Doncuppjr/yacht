@@ -60,6 +60,35 @@ data, unexpected field strength or inclination, rapid rotation or
 acceleration are skipped. Heading is relative to magnetic north and can be
 wrong near local magnetic interference.
 
+### Measure yaw drift and correction
+
+Capture the compass bearing, the IMU-only yaw estimate, and the fused trainer
+bearing on the same time base:
+
+```sh
+python3 nordic-sci/tools/measure_heading.py heading.csv \
+  --port /dev/ttyACM0 --seconds 180 --recover-after 120
+```
+
+Leave the assembly still in a magnetically clean spot. In this example
+correction is off for two minutes and on for one minute. The tool restores
+the original setting at the end. `CENTER` resets the comparison reference.
+A capture without `--recover-after` observes the current setting.
+
+The IMU-only yaw reconstructs the six-axis estimate by removing the
+accumulated world-yaw correction. The compass bearing uses the calibrated
+field projected using the current IMU tilt. The CSV records the remaining
+heading error, the cumulative correction and the requested correction slew.
+Positive angles and slew are clockwise. Invalid or disturbed field readings
+do not enter the heading comparison. Samples taken during fast motion can
+still be observed when they pass the field and gravity checks, though yaw
+correction is suspended.
+
+The timestamp skew is the IMU state time minus the magnetometer bus-read
+time. It measures the alignment of measurements on YACHT's clock.
+Characterizing sensor conversion lag or end-to-end trainer latency
+requires a separate timing test.
+
 ## Status LEDs
 
 The XIAO Sense RGB LEDs use the same colors and cadence as Nordic ANCHOR.
