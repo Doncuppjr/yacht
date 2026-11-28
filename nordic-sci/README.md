@@ -104,6 +104,27 @@ the trainer estimator. The trainer channels continue using the live
 estimator. The tool records about 65 seconds and reports the peak slew,
 time to reach several thresholds, and the residual near one minute.
 
+### Compare sensor corrections during head movement
+
+In a calibrated bench build, add `-DYACHT_MOTION_TRACE=ON` to the CMake options.
+Pick a visible center mark, then start the USB capture:
+
+```sh
+python3 nordic-sci/tools/measure_head_motion.py head-motion.csv --port /dev/ttyACM0
+```
+
+Hold still until 10 s, turn left/right until 35 s, pitch up/down until
+60 s, roll until 80 s, mix the axes until 105 s, then hold the original
+center until 120 s. Return to the mark between moves. The trace aggregates
+all IMU updates between USB polls. The acceleration correction columns
+sum absolute angular increments about the world roll and pitch axes in
+microdegrees. The compass counts identify why each new validly read
+sample was applied or skipped. Heading and angular rate columns are in
+centidegrees and centidegrees per second respectively. Record whether
+the tracker physically returned to the mark when interpreting center
+error. This USB trace is for tuning the estimator, and it uses extra
+processing that should be disabled for link latency measurements.
+
 ## Status LEDs
 
 The XIAO Sense RGB LEDs use the same colors and cadence as Nordic ANCHOR.

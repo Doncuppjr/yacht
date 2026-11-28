@@ -526,6 +526,13 @@ static struct {
     uint32_t sequence, mag_ms, imu_ms;
     bool slow;
 } heading_trace;
+#ifdef YACHT_MOTION_TRACE
+static uint32_t last_motion_poll_ms;
+static bool motion_trace_running;
+static struct {
+    uint32_t applied, fast, stale, field, acceleration, dip, inactive;
+} magnetic_window;
+#endif
 #endif
 
 static void usb_commands(void)
@@ -596,6 +603,30 @@ static void usb_commands(void)
         } else if (!strcmp(command, "MAGSTEPSTOP")) {
             stop_step();
             printk("YMAGSTEP stopped=1\n");
+#endif
+#ifdef YACHT_MOTION_TRACE
+        } else if (!strcmp(command, "HTTRACE") || !strcmp(command, "HTSTOP")) {
+            bool enable = !strcmp(command, "HTTRACE");
+            motion_trace_running = enable;
+            last_motion_poll_ms = k_uptime_get_32();
+            struct motion_reading motion = orientation_read_motion(enable);
+            const struct heading_comparison *angles = &heading_trace.angles;
+            bool heading_valid = heading_trace.sequence &&
+                                 last_motion_poll_ms - heading_trace.mag_ms <= 100 &&
+                                 angles->fused_cd >= 0;
+            printk("YHT ms=%u imu=%u peak=%u gx=%d gy=%d gz=%d accel=%d gravity=%d "
+                   "roll=%d pitch=%d yaw=%d ar=%d ap=%d mag_used=%u mag_fast=%u "
+                   "mag_stale=%u mag_field=%u mag_accel=%u mag_dip=%u mag_other=%u "
+                   "heading_valid=%d mag=%d imu_yaw=%d fused=%d residual=%d slew=%d\n",
+                   last_motion_poll_ms, motion.samples, motion.gyro_peak_cdps,
+                   motion.gyro_x_cdps, motion.gyro_y_cdps, motion.gyro_z_cdps,
+                   motion.accel_mg, motion.gravity_error_milli, motion.roll_cd,
+                   motion.pitch_cd, motion.yaw_cd, motion.accel_roll_corr_udeg,
+                   motion.accel_pitch_corr_udeg, magnetic_window.applied, magnetic_window.fast,
+                   magnetic_window.stale, magnetic_window.field, magnetic_window.acceleration,
+                   magnetic_window.dip, magnetic_window.inactive, heading_valid, angles->magnetic_cd,
+                   angles->imu_cd, angles->fused_cd, angles->residual_cd, angles->slew_cdps);
+            memset(&magnetic_window, 0, sizeof(magnetic_window));
 #endif
         } else if (!strcmp(command, "MAGON") || !strcmp(command, "MAGOFF")) {
             magnetic_assist = !strcmp(command, "MAGON");
@@ -790,12 +821,32 @@ int main(void)
                 static uint32_t orientation_ms;
                 uint32_t current_ms = k_uptime_get_32();
                 bool trace = mag_trace_requested && current_ms - mag_trace_start <= 2000;
+#ifdef YACHT_MOTION_TRACE
+                if (motion_trace_running && current_ms - last_motion_poll_ms > 1000) {
+                    motion_trace_running = false;
+                    orientation_read_motion(false);
+                    memset(&magnetic_window, 0, sizeof(magnetic_window));
+                }
+                trace = trace || motion_trace_running;
+#endif
                 if ((magnetic_assist || trace) && !injected) {
                     struct vector field;
                     float magnetic_dt;
                     uint32_t field_ms;
-                    if (magnetometer_heading_sample(accel, &magnetic_sequence, &field,
-                                                    &magnetic_dt, &field_ms)) {
+                    enum magnetic_sample_result result = magnetometer_heading_sample(
+                        accel, &magnetic_sequence, &field, &magnetic_dt, &field_ms);
+#ifdef YACHT_MOTION_TRACE
+                    if (motion_trace_running) {
+                        switch (result) {
+                        case MAG_STALE: magnetic_window.stale++; break;
+                        case MAG_FIELD: magnetic_window.field++; break;
+                        case MAG_ACCELERATION: magnetic_window.acceleration++; break;
+                        case MAG_DIP: magnetic_window.dip++; break;
+                        default: break;
+                        }
+                    }
+#endif
+                    if (result == MAG_VALID) {
                         bool slow = orientation_speed(gyro) < 0.7f;
                         bool assist = magnetic_assist && slow;
                         struct heading_comparison *angles = trace && (slow || heading_trace.sequence)
@@ -807,8 +858,20 @@ int main(void)
                             heading_trace.imu_ms = orientation_ms;
                             heading_trace.slow = slow;
                         }
-                        if ((assist || angles) &&
-                            orientation_correct_heading(field, magnetic_dt, assist, angles) && assist) {
+                        bool accepted = (assist || angles) &&
+                                        orientation_correct_heading(field, magnetic_dt, assist, angles);
+#ifdef YACHT_MOTION_TRACE
+                        if (motion_trace_running) {
+                            if (!slow) {
+                                magnetic_window.fast++;
+                            } else if (accepted && assist) {
+                                magnetic_window.applied++;
+                            } else {
+                                magnetic_window.inactive++;
+                            }
+                        }
+#endif
+                        if (accepted && assist) {
                             magnetic_used++;
 #ifdef YACHT_MAG_STEP_TEST
                             step_last_valid_ms = current_ms;

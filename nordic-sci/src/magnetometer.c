@@ -109,17 +109,17 @@ K_THREAD_DEFINE(yacht_magnetometer, 1024, read_magnetometer, NULL, NULL, NULL,
 #include "yacht_mag_calibration.h"
 #include <math.h>
 
-bool magnetometer_heading_sample(struct vector accel, uint32_t *sequence,
+enum magnetic_sample_result magnetometer_heading_sample(struct vector accel, uint32_t *sequence,
                                  struct vector *field, float *dt, uint32_t *time_ms)
 {
     struct magnetic_sample sample = magnetometer_latest();
     if (!sample.sequence || sample.sequence == *sequence) {
-        return false;
+        return MAG_NO_SAMPLE;
     }
     uint32_t samples_elapsed = sample.sequence - *sequence;
     *sequence = sample.sequence;
     if (sample.error || k_uptime_get_32() - sample.time_ms > 40) {
-        return false;
+        return MAG_STALE;
     }
 
     const float raw[] = {
@@ -136,17 +136,20 @@ bool magnetometer_heading_sample(struct vector accel, uint32_t *sequence,
     float field_length = sqrtf(corrected[0] * corrected[0] + corrected[1] * corrected[1] +
                                corrected[2] * corrected[2]);
     float gravity = sqrtf(accel.x * accel.x + accel.y * accel.y + accel.z * accel.z);
-    if (field_length < 0.8f || field_length > 1.2f || gravity < 0.94f || gravity > 1.06f) {
-        return false;
+    if (field_length < 0.8f || field_length > 1.2f) {
+        return MAG_FIELD;
+    }
+    if (gravity < 0.94f || gravity > 1.06f) {
+        return MAG_ACCELERATION;
     }
     float dip = (corrected[0] * accel.x + corrected[1] * accel.y + corrected[2] * accel.z) /
                 (field_length * gravity);
     if (fabsf(dip - magnetic_dip) > 0.12f) {
-        return false;
+        return MAG_DIP;
     }
     *field = (struct vector){corrected[0], corrected[1], corrected[2]};
     *dt = MIN(samples_elapsed, 2U) * 0.020f;
     *time_ms = sample.time_ms;
-    return true;
+    return MAG_VALID;
 }
 #endif

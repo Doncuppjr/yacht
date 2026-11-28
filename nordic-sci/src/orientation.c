@@ -11,6 +11,19 @@ static struct quaternion q = {1, 0, 0, 0};
 static struct quaternion offset = {1, 0, 0, 0};
 static struct vector bias;
 
+#ifdef YACHT_MOTION_TRACE
+static struct motion_reading motion_reading;
+static bool trace_motion;
+
+struct motion_reading orientation_read_motion(bool enabled)
+{
+    struct motion_reading reading = motion_reading;
+    motion_reading = (struct motion_reading){0};
+    trace_motion = enabled;
+    return reading;
+}
+#endif
+
 #ifdef YACHT_MAG_CALIBRATED
 static struct vector heading_reference;
 static bool heading_ready;
@@ -88,8 +101,11 @@ static uint16_t channel(float angle)
 }
 
 static struct quaternion integrate(struct quaternion attitude, struct vector g,
-                                   struct vector a, float dt)
+                                   struct vector a, float dt, bool observe)
 {
+#ifndef YACHT_MOTION_TRACE
+    ARG_UNUSED(observe);
+#endif
     const float w = attitude.w, x = attitude.x, y = attitude.y, z = attitude.z;
     struct quaternion rate = {
         -(x * g.x + y * g.y + z * g.z) / 2,
@@ -110,6 +126,18 @@ static struct quaternion integrate(struct quaternion attitude, struct vector g,
             -2 * w * ex + 2 * z * ey - 4 * y * ez,
             2 * x * ex + 2 * y * ey,
         });
+#ifdef YACHT_MOTION_TRACE
+        if (observe) {
+            /* Convert the acceleration correction quaternion derivative to
+             * world angular velocity and accumulate its absolute rotation. */
+            const float scale = 2.0f * 0.025f * (180000000.0f / 3.14159265359f) * dt;
+            float roll = -gradient.w * x + gradient.x * w - gradient.y * z + gradient.z * y;
+            float pitch = -gradient.w * y + gradient.x * z + gradient.y * w - gradient.z * x;
+            motion_reading.accel_roll_corr_udeg += (int)lroundf(fabsf(roll) * scale);
+            motion_reading.accel_pitch_corr_udeg += (int)lroundf(fabsf(pitch) * scale);
+            motion_reading.gravity_error_milli = (int)lroundf(1000 * sqrtf(ex*ex + ey*ey + ez*ez));
+        }
+#endif
         rate.w -= 0.025f * gradient.w;
         rate.x -= 0.025f * gradient.x;
         rate.y -= 0.025f * gradient.y;
@@ -127,15 +155,37 @@ void orientation_update(struct vector g, struct vector a, float dt, uint16_t cha
 {
     g = rotate(offset, corrected(g));
     a = rotate(offset, a);
-    q = integrate(q, g, a, dt);
+#ifdef YACHT_MOTION_TRACE
+    q = integrate(q, g, a, dt, trace_motion);
+#else
+    q = integrate(q, g, a, dt, false);
+#endif
 #ifdef YACHT_MAG_STEP_TEST
     if (test_active) {
-        test_attitude = integrate(test_attitude, g, a, dt);
+        test_attitude = integrate(test_attitude, g, a, dt, false);
     }
 #endif
-    channels[0] = channel(atan2f(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y)));
-    channels[1] = channel(asinf(CLAMP(2 * (q.w * q.y - q.x * q.z), -1.0f, 1.0f)));
-    channels[2] = channel(atan2f(2 * (q.x * q.y + q.w * q.z), 1 - 2 * (q.y * q.y + q.z * q.z)));
+    float roll = atan2f(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y));
+    float pitch = asinf(CLAMP(2 * (q.w * q.y - q.x * q.z), -1.0f, 1.0f));
+    float yaw = atan2f(2 * (q.x * q.y + q.w * q.z), 1 - 2 * (q.y * q.y + q.z * q.z));
+    channels[0] = channel(roll);
+    channels[1] = channel(pitch);
+    channels[2] = channel(yaw);
+#ifdef YACHT_MOTION_TRACE
+    if (trace_motion) {
+        const float scale = 18000.0f / 3.14159265359f;
+        motion_reading.samples++;
+        motion_reading.gyro_peak_cdps = MAX(motion_reading.gyro_peak_cdps,
+            (uint32_t)lroundf(sqrtf(g.x*g.x + g.y*g.y + g.z*g.z) * scale));
+        motion_reading.gyro_x_cdps = (int)lroundf(g.x * scale);
+        motion_reading.gyro_y_cdps = (int)lroundf(g.y * scale);
+        motion_reading.gyro_z_cdps = (int)lroundf(g.z * scale);
+        motion_reading.accel_mg = (int)lroundf(1000 * sqrtf(a.x*a.x + a.y*a.y + a.z*a.z));
+        motion_reading.roll_cd = (int)lroundf(roll * scale);
+        motion_reading.pitch_cd = (int)lroundf(pitch * scale);
+        motion_reading.yaw_cd = (int)lroundf(yaw * scale);
+    }
+#endif
 }
 
 #ifdef YACHT_MAG_CALIBRATED
