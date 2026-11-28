@@ -30,6 +30,23 @@ specifies approximately 50 mA or 100 mA depending on `P0.13`. Use a setting
 within the selected cell's specified limits. If the cell's charge rating is
 unavailable, confirm it before plugging in USB with the cell attached.
 
+## Assembly photos
+
+The `DRDY` pad is unused in this build. YACHT checks for new compass samples over
+I²C.
+
+<img src="doc/images/nordic-yacht/compass-stack-top.jpg" alt="GY-271 compass above the XIAO Sense with the pad labels and USB-C port visible" width="460">
+
+The compass sits over the XIAO Sense, with `SDA` and `SCL` at the edge of the stack.
+
+<img src="doc/images/nordic-yacht/compass-stack-side.jpg" alt="Side view of the stacked PCBs and the compass power leads" width="460">
+
+The side view shows the spacing between boards and the short supply wires.
+
+<img src="doc/images/nordic-yacht/xiao-pads-underside.jpg" alt="Underside of the XIAO Sense showing the soldered pins and labeled battery pads" width="460">
+
+The underside shows the soldered `D4` and `D5` connections and the separate `BAT+` and `BAT−` pads.
+
 ## Enclosure prototype
 
 The STL has external bounds of **16.5 × 31 × 24 mm** when imported in
