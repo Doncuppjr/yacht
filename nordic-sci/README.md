@@ -77,8 +77,8 @@ python3 nordic-sci/tools/measure_motion.py start /tmp/sci.json --yacht /dev/ttyA
 python3 nordic-sci/tools/measure_motion.py finish /tmp/sci.json --yacht /dev/ttyACM0 --tx15 /dev/ttyACM2
 ```
 
-A trial starts at the first sampled gyro magnitude of at least 0.26 rad/s
-after 80 quiet samples. The frame qualifies when any orientation channel
+A trial starts at the first sampled gyro magnitude of at least 0.20 rad/s
+after 30 samples below 0.13 rad/s. The frame qualifies when any orientation channel
 moves at least three trainer counts from its quiet value. The two reported
 latencies end when EdgeTX decodes that marked trainer frame. One starts at
 the gyro detection and the other at the qualifying IMU sample. The capture

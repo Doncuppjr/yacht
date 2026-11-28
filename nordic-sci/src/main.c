@@ -17,8 +17,10 @@
 
 #define SAMPLE_PERIOD_US 5000
 #define NEUTRAL 1500
-#define MOTION_THRESHOLD 0.26f
-#define QUIET_THRESHOLD 0.09f
+#define MOTION_THRESHOLD 0.20f
+#define QUIET_THRESHOLD 0.13f
+#define QUIET_SAMPLES 30
+#define MOTION_WINDOW_US 250000
 #define CHANNEL_THRESHOLD 3
 #define TRACE_SIZE 32
 
@@ -43,7 +45,7 @@ static uint32_t phase_deadline;
 static uint16_t channels[8] = {NEUTRAL, NEUTRAL, NEUTRAL, NEUTRAL,
                                NEUTRAL, NEUTRAL, NEUTRAL, NEUTRAL};
 static uint16_t stationary[3];
-static uint32_t quiet_samples, onset_us;
+static uint32_t quiet_samples, onset_us, motion_triggers;
 static bool armed, moving;
 static uint8_t next_sequence;
 static struct trace traces[TRACE_SIZE];
@@ -362,21 +364,29 @@ static void send_channels(struct bt_conn *conn, uint32_t sample_us)
 
 static void motion_trace(struct vector gyro, uint32_t sample_us)
 {
-    if (!armed || moving) {
+    if (!armed) {
+        return;
+    }
+    if (moving && sample_us - onset_us > MOTION_WINDOW_US) {
+        moving = false;
+        quiet_samples = 0;
+    }
+    if (moving) {
         return;
     }
     float speed = orientation_speed(gyro);
     if (speed < QUIET_THRESHOLD) {
-        if (quiet_samples < 80) {
+        if (quiet_samples < QUIET_SAMPLES) {
             quiet_samples++;
         }
-        if (quiet_samples == 80) {
+        if (quiet_samples == QUIET_SAMPLES) {
             memcpy(stationary, channels, sizeof(stationary));
         }
-    } else if (quiet_samples == 80 && speed >= MOTION_THRESHOLD) {
+    } else if (quiet_samples == QUIET_SAMPLES && speed >= MOTION_THRESHOLD) {
         moving = true;
         onset_us = sample_us;
-    } else if (quiet_samples < 80) {
+        motion_triggers++;
+    } else if (quiet_samples < QUIET_SAMPLES) {
         quiet_samples = 0;
     }
 }
@@ -405,11 +415,13 @@ static void usb_commands(void)
             printk("YTIME %u\n", now_us());
         } else if (!strcmp(command, "STATUS")) {
             printk("YACHT interval_us=%ld phy2m=%ld sci=%ld phase=%ld ccc=%ld "
-                   "samples=%u errors=%u sent=%u skipped=%u channels=%u,%u,%u events=%u\n",
+                   "samples=%u errors=%u sent=%u skipped=%u channels=%u,%u,%u events=%u "
+                   "triggers=%u quiet=%u\n",
                    (long)atomic_get(&interval_us), (long)atomic_get(&phy_2m),
                    (long)atomic_get(&sci_enabled), (long)atomic_get(&phase),
                    (long)atomic_get(&subscribed), sample_count, sensor_errors, notifications,
-                   skipped, channels[0], channels[1], channels[2], trace_count);
+                   skipped, channels[0], channels[1], channels[2], trace_count, motion_triggers,
+                   quiet_samples);
         } else if (!strcmp(command, "ARM") || !strcmp(command, "STOP")) {
             armed = !strcmp(command, "ARM");
             moving = false;
