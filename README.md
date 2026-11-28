@@ -4,7 +4,20 @@ Firmware for the XIAO BLE Sense / nRF52840 wireless trainer transmitter.
 
 Derived from [ysoldak/HeadTracker](https://github.com/ysoldak/HeadTracker); this repository tracks the Yacht-specific trainer, sensor, and BLE work separately from [Anchor](https://github.com/Doncuppjr/anchor), the ESP32-C5 radio-side bridge.
 
-Build: `make TARGET=xiao-ble build`. The existing HeadTracker setup, board reference, and calibration notes follow.
+## Native Nordic TX15 bench
+
+Build the [native nRF Connect SDK 3.3.0 application](nordic-sci/)
+for XIAO nRF52840 Sense to reproduce the 875 µs ANCHOR trainer link.
+The guide includes LED meanings, the virtual USB regression, physical
+motion capture, and a synthetic gyro benchmark through an ELRS receiver.
+
+Use the [TX15 setup and wiring guide](https://github.com/Doncuppjr/edgetx/blob/main/docs/demos/TX15-ANCHOR-YACHT-PIPELINE.md)
+with [native ANCHOR](https://github.com/Doncuppjr/anchor/tree/main/platforms/nordic-nrf52840).
+
+## TinyGo firmware
+
+Build with `make TARGET=xiao-ble build`. The original HeadTracker setup,
+board reference, calibration and wired PPM instructions follow.
 
 ---
 

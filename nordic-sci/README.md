@@ -19,6 +19,14 @@ and ANCHOR forwarded valid frames. The first firmware trials enumerated over
 USB, but the CDC receiver stalled until interrupt-driven receive was enabled.
 The targeted virtual USB regression reproduces the stall and checks the fix.
 
+## Status LEDs
+
+The XIAO Sense RGB LEDs use the same colors and cadence as Nordic ANCHOR.
+Blue breathes while the application runs. Green breathes slowly while
+advertising, breathes faster while the peer subscribes, and is solid once
+trainer notifications are enabled. Red breathes on a sensor or startup
+error and pulses quickly while handing off to the USB bootloader.
+
 ## Build
 
 From an nRF Connect SDK 3.3.0 workspace with its toolchain active:

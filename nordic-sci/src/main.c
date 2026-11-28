@@ -10,12 +10,14 @@
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/i2c.h>
+#include <zephyr/drivers/pwm.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/reboot.h>
 
 #define SAMPLE_PERIOD_US 5000
+#define LED_PERIOD PWM_USEC(1000)
 #define NEUTRAL 1500
 #define MOTION_THRESHOLD 0.20f
 #define QUIET_THRESHOLD 0.13f
@@ -60,6 +62,40 @@ static struct trace traces[TRACE_SIZE];
 static uint32_t trace_count;
 
 static uint32_t now_us(void) { return (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks()); }
+
+/* XIAO Sense RGB PWM channel order matches ANCHOR. */
+static const struct device *const led_pwm = DEVICE_DT_GET(DT_NODELABEL(pwm0));
+
+static unsigned breathe(uint32_t time_ms, unsigned period_ms, unsigned peak)
+{
+    unsigned phase_ms = time_ms % period_ms;
+    unsigned half_period = period_ms / 2;
+    return peak * (phase_ms > half_period ? period_ms - phase_ms : phase_ms) / half_period;
+}
+
+static void show_status(bool bluetooth_ready, bool error, bool updating)
+{
+    if (!device_is_ready(led_pwm)) {
+        return;
+    }
+
+    uint32_t now = k_uptime_get_32();
+    unsigned red = 0, green = 0;
+    if (atomic_get(&subscribed)) {
+        green = 255;
+    } else if (bluetooth_ready) {
+        green = breathe(now, atomic_get(&phase) == LINK_IDLE ? 300 : 100, 0x8f);
+    }
+    if (updating) {
+        red = breathe(now, 100, 0x4f);
+    } else if (error) {
+        red = breathe(now, 300, 0x4f);
+    }
+    const unsigned brightness[] = {red, green, breathe(now, 3000, 0x8f)};
+    for (unsigned i = 0; i < ARRAY_SIZE(brightness); i++) {
+        pwm_set(led_pwm, i, LED_PERIOD, LED_PERIOD * brightness[i] / 255, PWM_POLARITY_INVERTED);
+    }
+}
 
 static ssize_t command_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
                              const void *data, uint16_t len, uint16_t offset, uint8_t flags)
@@ -510,6 +546,10 @@ static void usb_commands(void)
         } else if (!strcmp(command, "CENTER")) {
             atomic_set(&recenter, 1);
         } else if (!strcmp(command, "UF2")) {
+            for (int i = 0; i < 10; i++) {
+                show_status(true, false, true);
+                k_sleep(K_MSEC(10));
+            }
             NRF_POWER->GPREGRET = 0x57;
             sys_reboot(SYS_REBOOT_COLD);
         }
@@ -534,6 +574,7 @@ int main(void)
     struct vector accumulated = {0}, gyro, accel;
     uint32_t calibration_samples = 0;
     for (int i = 0; i < 400; i++) {
+        show_status(false, false, false);
         usb_commands();
         k_sleep(K_MSEC(5));
     }
@@ -542,6 +583,7 @@ int main(void)
     if (err) {
         printk("YACHT Bluetooth startup err=%d\n", err);
         while (true) {
+            show_status(false, true, false);
             usb_commands();
             k_sleep(K_MSEC(10));
         }
@@ -555,6 +597,8 @@ int main(void)
 
     int64_t next = k_uptime_ticks();
     uint32_t last_sample = now_us();
+    uint32_t next_led_ms = 0;
+    bool sensor_failed = false;
     while (true) {
         usb_commands();
         if (atomic_cas(&recalibrate, 1, 0)) {
@@ -582,6 +626,7 @@ int main(void)
         }
         bool injected = false;
         if (!imu_error && !read_motion(&gyro, &accel)) {
+            sensor_failed = false;
             uint32_t sample_us = now_us();
             float dt = CLAMP(sample_us - last_sample, 1000, 20000) / 1.0e6f;
             last_sample = sample_us;
@@ -628,6 +673,12 @@ int main(void)
             }
         } else {
             sensor_errors++;
+            sensor_failed = true;
+        }
+        uint32_t now_ms = k_uptime_get_32();
+        if ((int32_t)(now_ms - next_led_ms) >= 0) {
+            show_status(true, sensor_failed, false);
+            next_led_ms = now_ms + 10;
         }
         if (conn) {
             bt_conn_unref(conn);
