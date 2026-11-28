@@ -31,6 +31,10 @@ struct trace {
     uint32_t sample_us;
     uint16_t channels[3];
     uint8_t sequence;
+    uint32_t first_count_us;
+    uint32_t three_counts_us;
+    uint32_t onset_fusion_us;
+    uint16_t rejected_notifications;
 };
 
 static const struct i2c_dt_spec imu = I2C_DT_SPEC_GET(DT_NODELABEL(lsm6ds3tr_c));
@@ -47,6 +51,10 @@ static uint16_t channels[8] = {NEUTRAL, NEUTRAL, NEUTRAL, NEUTRAL,
 static uint16_t stationary[3];
 static uint32_t quiet_samples, onset_us, motion_triggers;
 static bool armed, moving;
+static unsigned trace_threshold = CHANNEL_THRESHOLD;
+static uint32_t first_count_us, three_counts_us, onset_fusion_us;
+static unsigned rejected_notifications;
+static struct trace *active_trace;
 static uint8_t next_sequence;
 static struct trace traces[TRACE_SIZE];
 static uint32_t trace_count;
@@ -317,6 +325,36 @@ static void exchanged(struct bt_conn *conn, uint8_t err, struct bt_gatt_exchange
 
 static struct bt_gatt_exchange_params exchange = {.func = exchanged};
 
+static unsigned channel_displacement(void)
+{
+    unsigned displacement = 0;
+    for (size_t i = 0; i < ARRAY_SIZE(stationary); i++) {
+        displacement = MAX(displacement, (unsigned)abs((int)channels[i] - stationary[i]));
+    }
+    return displacement;
+}
+
+static void motion_response(uint32_t sample_us, uint32_t fusion_us)
+{
+    if (!moving) {
+        return;
+    }
+    if (sample_us == onset_us) {
+        onset_fusion_us = fusion_us;
+    }
+    unsigned displacement = channel_displacement();
+    if (displacement >= 1 && !first_count_us) {
+        first_count_us = sample_us;
+    }
+    if (displacement >= CHANNEL_THRESHOLD && !three_counts_us) {
+        three_counts_us = sample_us;
+        if (active_trace) {
+            active_trace->three_counts_us = sample_us;
+            moving = false;
+        }
+    }
+}
+
 static void send_channels(struct bt_conn *conn, uint32_t sample_us)
 {
     if (!atomic_get(&subscribed)) {
@@ -331,12 +369,7 @@ static void send_channels(struct bt_conn *conn, uint32_t sample_us)
         boot_sent = notify(conn, crlf, sizeof(crlf)) == 0;
         return;
     }
-    bool tag = false;
-    if (moving) {
-        for (size_t i = 0; i < ARRAY_SIZE(stationary); i++) {
-            tag |= abs((int)channels[i] - stationary[i]) >= CHANNEL_THRESHOLD;
-        }
-    }
+    bool tag = moving && !active_trace && channel_displacement() >= trace_threshold;
     uint8_t sequence = next_sequence % 255 + 1;
     if (tag) {
         channels[7] = 1000 + sequence;
@@ -346,18 +379,26 @@ static void send_channels(struct bt_conn *conn, uint32_t sample_us)
     channels[7] = NEUTRAL;
     if (notify(conn, buffer, size)) {
         skipped++;
+        if (tag) {
+            rejected_notifications++;
+        }
         return;
     }
     notifications++;
     if (tag) {
         next_sequence = sequence;
-        traces[trace_count++ % TRACE_SIZE] = (struct trace){
+        active_trace = &traces[trace_count++ % TRACE_SIZE];
+        *active_trace = (struct trace){
             .onset_us = onset_us,
             .sample_us = sample_us,
             .sequence = sequence,
             .channels = {channels[0], channels[1], channels[2]},
+            .first_count_us = first_count_us,
+            .three_counts_us = three_counts_us,
+            .onset_fusion_us = onset_fusion_us,
+            .rejected_notifications = rejected_notifications,
         };
-        moving = false;
+        moving = !three_counts_us;
         quiet_samples = 0;
     }
 }
@@ -385,6 +426,11 @@ static void motion_trace(struct vector gyro, uint32_t sample_us)
     } else if (quiet_samples == QUIET_SAMPLES && speed >= MOTION_THRESHOLD) {
         moving = true;
         onset_us = sample_us;
+        first_count_us = 0;
+        three_counts_us = 0;
+        onset_fusion_us = 0;
+        rejected_notifications = 0;
+        active_trace = NULL;
         motion_triggers++;
     } else if (quiet_samples < QUIET_SAMPLES) {
         quiet_samples = 0;
@@ -422,11 +468,21 @@ static void usb_commands(void)
                    (long)atomic_get(&subscribed), sample_count, sensor_errors, notifications,
                    skipped, channels[0], channels[1], channels[2], trace_count, motion_triggers,
                    quiet_samples);
-        } else if (!strcmp(command, "ARM") || !strcmp(command, "STOP")) {
-            armed = !strcmp(command, "ARM");
+        } else if (!strcmp(command, "ARM") || !strcmp(command, "ARM1") ||
+                   !strcmp(command, "STOP")) {
+            armed = strcmp(command, "STOP") != 0;
+            trace_threshold = !strcmp(command, "ARM1") ? 1 : CHANNEL_THRESHOLD;
             moving = false;
             quiet_samples = 0;
             printk("YTRACE armed=%d\n", armed);
+        } else if (!strcmp(command, "DETAIL")) {
+            uint32_t first = trace_count > TRACE_SIZE ? trace_count - TRACE_SIZE : 0;
+            for (uint32_t i = first; i < trace_count; i++) {
+                const struct trace *e = &traces[i % TRACE_SIZE];
+                printk("D %u %u %u %u %u %u\n", e->sequence, e->onset_us, e->first_count_us,
+                       e->three_counts_us, e->onset_fusion_us, e->rejected_notifications);
+            }
+            printk("YDETAIL END\n");
         } else if (!strcmp(command, "TRACE")) {
             uint32_t first = trace_count > TRACE_SIZE ? trace_count - TRACE_SIZE : 0;
             for (uint32_t i = first; i < trace_count; i++) {
@@ -540,7 +596,11 @@ int main(void)
                 }
                 reset_pressed = pressed;
                 motion_trace(gyro, sample_us);
+                uint32_t fusion_start_us = moving && sample_us == onset_us ? now_us() : 0;
                 orientation_update(gyro, accel, dt, channels);
+                if (moving) {
+                    motion_response(sample_us, fusion_start_us ? now_us() - fusion_start_us : 0);
+                }
             }
             if (conn) {
                 send_channels(conn, sample_us);

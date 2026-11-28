@@ -85,3 +85,12 @@ the gyro detection and the other at the qualifying IMU sample. The capture
 includes the USB clock alignment interval. An independent physical motion
 reference is needed to include movement before the first sampled gyro
 detection.
+
+With `--first-count`, the harness tags the first one-count change. The
+`DETAIL` USB command then reports the first one-count and three-count
+crossing, fusion time on the detection sample, and rejected notification
+attempts for the same event. Its rows contain the sequence ID, gyro detection
+time, both crossing times, fusion duration in microseconds, and rejection
+count. A zero crossing timestamp means the threshold was never reached
+during the event. Both thresholds refer to the largest change across the
+three orientation channels relative to the quiet baseline.

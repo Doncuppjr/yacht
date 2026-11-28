@@ -78,7 +78,7 @@ def watch_trace(device, command, end):
     return query(device, command, end)[3]
 
 
-def capture_start(yacht, tx15, path):
+def capture_start(yacht, tx15, path, first_count=False):
     settings = status(yacht)
     if "ccc=1" not in settings:
         raise RuntimeError(settings)
@@ -86,7 +86,7 @@ def capture_start(yacht, tx15, path):
     _, _, count, _ = query(tx15, "btlat", rb"BTLAT count=(\d+)[\s\S]*?BTLAT END")
     yevents = watch_trace(yacht, "TRACE", rb"YTRACE END")
     seen = re.findall(rb"(?m)^Y (\d+) ", yevents)
-    query(yacht, "ARM", rb"YTRACE armed=1")
+    query(yacht, "ARM1" if first_count else "ARM", rb"YTRACE armed=1")
     data = {
         "status_start": settings,
         "yacht_previous": int(seen[-1]) if seen else 0,
@@ -160,14 +160,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", choices=["start", "finish"])
     parser.add_argument("result", type=Path)
+    parser.add_argument("--first-count", action="store_true", help="Tag the first one-count change")
     parser.add_argument("--yacht", default=PATH_PREFIX + "2.4:1.0")
     parser.add_argument("--tx15", default=PATH_PREFIX + "2.3:1.0")
     args = parser.parse_args()
     with serial.Serial(args.yacht, 115200, timeout=0, write_timeout=0.8, exclusive=True) as yacht, \
          serial.Serial(args.tx15, 115200, timeout=0, write_timeout=0.8, exclusive=True) as tx15:
         time.sleep(0.15)
-        capture = capture_start if args.stage == "start" else capture_finish
-        capture(yacht, tx15, args.result)
+        if args.stage == "start":
+            capture_start(yacht, tx15, args.result, args.first_count)
+        else:
+            capture_finish(yacht, tx15, args.result)
 
 
 if __name__ == "__main__":
