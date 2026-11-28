@@ -45,7 +45,7 @@ static const struct device *const gpio0 = DEVICE_DT_GET(DT_NODELABEL(gpio0));
 static atomic_t phase, interval_us, phy_2m, subscribed, in_flight, recenter;
 static atomic_t advertise_requested, recalibrate, sci_enabled = ATOMIC_INIT(1);
 static bool boot_sent, exchange_requested;
-static uint32_t sample_count, sensor_errors, notifications, skipped;
+static atomic_t sample_count, sensor_errors, notifications, skipped;
 static uint32_t phase_deadline;
 
 static uint16_t channels[8] = {NEUTRAL, NEUTRAL, NEUTRAL, NEUTRAL,
@@ -115,6 +115,20 @@ static void ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
     atomic_set(&subscribed, value == BT_GATT_CCC_NOTIFY);
 }
 
+/* Four 24-bit counters and the build ID fit a default-MTU ATT read. */
+static ssize_t read_diagnostics(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+                                void *buf, uint16_t len, uint16_t offset)
+{
+    uint8_t value[16];
+
+    sys_put_le32(TRAINER_BUILD_ID, value);
+    sys_put_le24((uint32_t)atomic_get(&sample_count), value + 4);
+    sys_put_le24((uint32_t)atomic_get(&sensor_errors), value + 7);
+    sys_put_le24((uint32_t)atomic_get(&notifications), value + 10);
+    sys_put_le24((uint32_t)atomic_get(&skipped), value + 13);
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, value, sizeof(value));
+}
+
 BT_GATT_SERVICE_DEFINE(trainer, BT_GATT_PRIMARY_SERVICE(BT_UUID_DECLARE_16(0xfff0)),
                        BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_16(0xfff6),
                                               BT_GATT_CHRC_NOTIFY | BT_GATT_CHRC_WRITE_WITHOUT_RESP,
@@ -123,7 +137,12 @@ BT_GATT_SERVICE_DEFINE(trainer, BT_GATT_PRIMARY_SERVICE(BT_UUID_DECLARE_16(0xfff
                        BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_16(0xffc1), BT_GATT_CHRC_WRITE,
                                               BT_GATT_PERM_WRITE, NULL, command_write, NULL),
                        BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_16(0xaff2), BT_GATT_CHRC_WRITE,
-                                              BT_GATT_PERM_WRITE, NULL, command_write, NULL));
+                                              BT_GATT_PERM_WRITE, NULL, command_write, NULL),
+                       BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(
+                                                  BT_UUID_128_ENCODE(0x8642b24a, 0xbe7c, 0x4ec0,
+                                                                     0xabc6, 0x065c43920001)),
+                                              BT_GATT_CHRC_READ, BT_GATT_PERM_READ,
+                                              read_diagnostics, NULL, NULL));
 
 static const struct bt_data advertising[] = {
     BT_DATA_BYTES(BT_DATA_FLAGS, BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR),
@@ -420,13 +439,13 @@ static void send_channels(struct bt_conn *conn, uint32_t sample_us, bool injecte
         printk("YINJECT %u %u %u %u %d\n", sequence, sample_us, notify_us, channels[0], result);
     }
     if (result) {
-        skipped++;
+        atomic_inc(&skipped);
         if (tag) {
             rejected_notifications++;
         }
         return;
     }
-    notifications++;
+    atomic_inc(&notifications);
     if (tag) {
         next_sequence = sequence;
         active_trace = &traces[trace_count++ % TRACE_SIZE];
@@ -507,8 +526,9 @@ static void usb_commands(void)
                    "triggers=%u quiet=%u\n",
                    (long)atomic_get(&interval_us), (long)atomic_get(&phy_2m),
                    (long)atomic_get(&sci_enabled), (long)atomic_get(&phase),
-                   (long)atomic_get(&subscribed), sample_count, sensor_errors, notifications,
-                   skipped, channels[0], channels[1], channels[2], trace_count, motion_triggers,
+                   (long)atomic_get(&subscribed), (unsigned)atomic_get(&sample_count),
+                   (unsigned)atomic_get(&sensor_errors), (unsigned)atomic_get(&notifications),
+                   (unsigned)atomic_get(&skipped), channels[0], channels[1], channels[2], trace_count, motion_triggers,
                    quiet_samples);
         } else if (!strcmp(command, "ARM") || !strcmp(command, "ARM1") ||
                    !strcmp(command, "STOP")) {
@@ -630,7 +650,7 @@ int main(void)
             uint32_t sample_us = now_us();
             float dt = CLAMP(sample_us - last_sample, 1000, 20000) / 1.0e6f;
             last_sample = sample_us;
-            sample_count++;
+            atomic_inc(&sample_count);
             if (calibration_samples < 200) {
                 accumulated.x += gyro.x;
                 accumulated.y += gyro.y;
@@ -672,7 +692,7 @@ int main(void)
                 send_channels(conn, sample_us, injected);
             }
         } else {
-            sensor_errors++;
+            atomic_inc(&sensor_errors);
             sensor_failed = true;
         }
         uint32_t now_ms = k_uptime_get_32();
