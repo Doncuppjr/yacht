@@ -1,0 +1,17 @@
+/delete-node/ &zephyr_udc0;
+
+/ {
+ simulated_uhc: uhc_vrt0 {
+  compatible = "zephyr,uhc-virtual";
+
+  simulated_udc: udc_vrt0 {
+   compatible = "zephyr,udc-virtual";
+   num-bidir-endpoints = <8>;
+   maximum-speed = "full-speed";
+
+   tracker_cdc: tracker_cdc {
+    compatible = "zephyr,cdc-acm-uart";
+   };
+  };
+ };
+};
