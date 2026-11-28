@@ -507,7 +507,7 @@ static void disconnect_peer(struct bt_conn *conn, void *unused)
 
 static struct vector latest_accel;
 #ifdef YACHT_MAG_CALIBRATED
-static bool magnetic_assist;
+static bool magnetic_assist = true;
 static uint32_t magnetic_used;
 #endif
 

@@ -134,7 +134,7 @@ int orientation_magnetic_heading(void)
     if (!heading_ready) {
         return -1;
     }
-    struct vector forward = rotate(q, rotate(offset, (struct vector){1, 0, 0}));
+    struct vector forward = rotate(q, (struct vector){1, 0, 0});
     if (forward.x * forward.x + forward.y * forward.y < 0.01f) {
         return -1;
     }

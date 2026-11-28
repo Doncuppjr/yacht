@@ -46,11 +46,11 @@ rejects sparse or inconsistent data. To re-fit saved readings, omit
 
 To install the calibration, append
 `-- -DYACHT_MAG_CALIBRATION=/absolute/path/yacht-mag.h` to the build command
-below. After flashing the resulting UF2, use `MAGON` to enable the reference
-for the current boot and `MAGOFF` to disable it. `MAGSTAT` shows whether a
-calibration is present, whether assistance is enabled, how many compass
-samples passed the checks, and the magnetic heading in centidegrees when
-the reference is established.
+below. The calibrated build enables magnetic assistance at startup.
+Use `MAGOFF` to disable it and `MAGON` to re-enable it for the current boot.
+`MAGSTAT` shows whether a calibration is present, whether assistance is
+enabled, how many compass samples passed the checks, and the heading in
+centidegrees for the recentered forward axis when the reference is established.
 
 D2 and `CENTER` still set the user's forward direction for trainer yaw.
 Once the tracker is steady, the first valid compass sample anchors that
