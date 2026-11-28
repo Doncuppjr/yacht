@@ -147,6 +147,26 @@ This aligns the leveled pitch and roll axes to the actual goggles. Repeat
 the capture if the tracker mount rotates relative to the goggles. The
 compass fit still describes the QMC5883L's orientation relative to the IMU.
 
+### QMC5883L hardware results
+
+The XIAO nRF52840 Sense bench build was tested with a QMC5883L soldered to
+D4/D5 and then mounted on goggles. The calibrated configuration uses
+device-specific headers from the procedures above.
+
+| Check | Result |
+| --- | --- |
+| Stationary drift with correction off | IMU-only yaw changed 0.29° over two minutes, with a 0.24° change relative to the compass. |
+| Known 45° offset, live sensors and shadow estimator | 5° remaining after 23.5 s, 1° after 36.2 s, and peak slew of 2°/s. |
+| Goggle-axis alignment | About 95% of the recorded nod and roll motion landed on the intended axis in the hardware verification. |
+| Tilt-aware correction on powered goggles | The 24° right and 31° left roll holds received zero compass yaw correction. Weight recovered to 95% in 0.56 s once the head was near level and moving slowly. |
+| Quick glances | Peak measured speed was 133°/s. Compass correction was zero in all 132 trace windows above 60°/s. |
+
+The final forward hold after the roll-and-glance test read 2.8° from the
+starting yaw. The return was guided by a visual mark. An independent head
+pose reference is needed to establish absolute return-to-center accuracy.
+YACHT's trainer connection negotiated 875 µs. The QMC5883L tests used
+on-device traces over USB. A fresh receiver latency comparison is pending.
+
 ## Status LEDs
 
 The XIAO Sense RGB LEDs use the same colors and cadence as Nordic ANCHOR.
