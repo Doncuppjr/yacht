@@ -23,6 +23,14 @@ def capture(port, path):
     ) as file:
         writer = csv.DictWriter(file, fieldnames=FIELDS)
         writer.writeheader()
+        baseline = []
+        for _ in range(10):
+            row = query(usb, "MAGDIAG", "YMAGDIAG")
+            if row["valid"] and row["slow"] and row["enabled"]:
+                baseline.append(abs(row["residual_cd"]))
+            time.sleep(0.12)
+        if len(baseline) < 8 or statistics.median(baseline) > 300:
+            raise RuntimeError("Compass and live yaw must agree within 3 degrees before the step")
         initial = query(usb, "MAGSTEP", "YMAGSTEP")
         if not initial["started"]:
             raise RuntimeError("No fresh compass correction, or a test is already running")
