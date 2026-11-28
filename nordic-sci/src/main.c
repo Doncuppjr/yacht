@@ -1,0 +1,692 @@
+#include "orientation.h"
+#include "usb_rx.h"
+
+#include <hal/nrf_power.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/gatt.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/drivers/i2c.h>
+#include <zephyr/drivers/pwm.h>
+#include <zephyr/drivers/uart.h>
+#include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/reboot.h>
+
+#define SAMPLE_PERIOD_US 5000
+#define LED_PERIOD PWM_USEC(1000)
+#define NEUTRAL 1500
+#define MOTION_THRESHOLD 0.20f
+#define QUIET_THRESHOLD 0.13f
+#define QUIET_SAMPLES 30
+#define MOTION_WINDOW_US 250000
+#define CHANNEL_THRESHOLD 3
+#define TRACE_SIZE 32
+
+enum link_phase { LINK_IDLE, LINK_PHY, LINK_FRAME_SPACE, LINK_RATE, LINK_ACTIVE };
+
+struct trace {
+    uint32_t onset_us;
+    uint32_t sample_us;
+    uint16_t channels[3];
+    uint8_t sequence;
+    uint32_t first_count_us;
+    uint32_t three_counts_us;
+    uint32_t onset_fusion_us;
+    uint16_t rejected_notifications;
+};
+
+static const struct i2c_dt_spec imu = I2C_DT_SPEC_GET(DT_NODELABEL(lsm6ds3tr_c));
+static const struct device *const console = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+static const struct device *const gpio0 = DEVICE_DT_GET(DT_NODELABEL(gpio0));
+static atomic_t phase, interval_us, phy_2m, subscribed, in_flight, recenter;
+static atomic_t advertise_requested, recalibrate, sci_enabled = ATOMIC_INIT(1);
+static bool boot_sent, exchange_requested;
+static uint32_t sample_count, sensor_errors, notifications, skipped;
+static uint32_t phase_deadline;
+
+static uint16_t channels[8] = {NEUTRAL, NEUTRAL, NEUTRAL, NEUTRAL,
+                               NEUTRAL, NEUTRAL, NEUTRAL, NEUTRAL};
+static uint16_t stationary[3];
+static uint32_t quiet_samples, onset_us, motion_triggers;
+static bool armed, moving, inject_pending;
+static unsigned trace_threshold = CHANNEL_THRESHOLD;
+static uint32_t first_count_us, three_counts_us, onset_fusion_us;
+static unsigned rejected_notifications;
+static struct trace *active_trace;
+static uint8_t next_sequence;
+static struct trace traces[TRACE_SIZE];
+static uint32_t trace_count;
+
+static uint32_t now_us(void) { return (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks()); }
+
+/* XIAO Sense RGB PWM channel order matches ANCHOR. */
+static const struct device *const led_pwm = DEVICE_DT_GET(DT_NODELABEL(pwm0));
+
+static unsigned breathe(uint32_t time_ms, unsigned period_ms, unsigned peak)
+{
+    unsigned phase_ms = time_ms % period_ms;
+    unsigned half_period = period_ms / 2;
+    return peak * (phase_ms > half_period ? period_ms - phase_ms : phase_ms) / half_period;
+}
+
+static void show_status(bool bluetooth_ready, bool error, bool updating)
+{
+    if (!device_is_ready(led_pwm)) {
+        return;
+    }
+
+    uint32_t now = k_uptime_get_32();
+    unsigned red = 0, green = 0;
+    if (atomic_get(&subscribed)) {
+        green = 255;
+    } else if (bluetooth_ready) {
+        green = breathe(now, atomic_get(&phase) == LINK_IDLE ? 300 : 100, 0x8f);
+    }
+    if (updating) {
+        red = breathe(now, 100, 0x4f);
+    } else if (error) {
+        red = breathe(now, 300, 0x4f);
+    }
+    const unsigned brightness[] = {red, green, breathe(now, 3000, 0x8f)};
+    for (unsigned i = 0; i < ARRAY_SIZE(brightness); i++) {
+        pwm_set(led_pwm, i, LED_PERIOD, LED_PERIOD * brightness[i] / 255, PWM_POLARITY_INVERTED);
+    }
+}
+
+static ssize_t command_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+                             const void *data, uint16_t len, uint16_t offset, uint8_t flags)
+{
+    ARG_UNUSED(conn);
+    ARG_UNUSED(attr);
+    ARG_UNUSED(flags);
+    if (!offset && len == 1 && *(const char *)data == 'R') {
+        atomic_set(&recenter, 1);
+    }
+    return len;
+}
+
+static void ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
+{
+    ARG_UNUSED(attr);
+    atomic_set(&subscribed, value == BT_GATT_CCC_NOTIFY);
+}
+
+BT_GATT_SERVICE_DEFINE(trainer, BT_GATT_PRIMARY_SERVICE(BT_UUID_DECLARE_16(0xfff0)),
+                       BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_16(0xfff6),
+                                              BT_GATT_CHRC_NOTIFY | BT_GATT_CHRC_WRITE_WITHOUT_RESP,
+                                              BT_GATT_PERM_WRITE, NULL, command_write, NULL),
+                       BT_GATT_CCC(ccc_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+                       BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_16(0xffc1), BT_GATT_CHRC_WRITE,
+                                              BT_GATT_PERM_WRITE, NULL, command_write, NULL),
+                       BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_16(0xaff2), BT_GATT_CHRC_WRITE,
+                                              BT_GATT_PERM_WRITE, NULL, command_write, NULL));
+
+static const struct bt_data advertising[] = {
+    BT_DATA_BYTES(BT_DATA_FLAGS, BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR),
+    BT_DATA_BYTES(BT_DATA_UUID16_ALL, 0xf0, 0xff),
+    BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1),
+};
+
+static void connected(struct bt_conn *conn, uint8_t status)
+{
+    if (status) {
+        atomic_set(&advertise_requested, 1);
+        return;
+    }
+    struct bt_conn_info info;
+    if (!bt_conn_get_info(conn, &info)) {
+        atomic_set(&interval_us, info.le.interval_us);
+    }
+    phase_deadline = k_uptime_get_32() + 250;
+    atomic_clear(&phy_2m);
+    atomic_set(&phase, LINK_PHY);
+}
+
+static void disconnected(struct bt_conn *conn, uint8_t reason)
+{
+    ARG_UNUSED(conn);
+    ARG_UNUSED(reason);
+    atomic_clear(&phase);
+    atomic_clear(&subscribed);
+    atomic_clear(&phy_2m);
+    atomic_clear(&interval_us);
+    atomic_set(&advertise_requested, 1);
+}
+
+static void phy_updated(struct bt_conn *conn, struct bt_conn_le_phy_info *info)
+{
+    ARG_UNUSED(conn);
+    atomic_set(&phy_2m, info->tx_phy == BT_GAP_LE_PHY_2M && info->rx_phy == BT_GAP_LE_PHY_2M);
+}
+
+static void rate_changed(struct bt_conn *conn, uint8_t status,
+                         const struct bt_conn_le_conn_rate_changed *params)
+{
+    ARG_UNUSED(conn);
+    if (!status) {
+        atomic_set(&interval_us, params->interval_us);
+    }
+    printk("YSCI status=%u interval_us=%u\n", status,
+           status ? (unsigned)atomic_get(&interval_us) : params->interval_us);
+}
+
+static void spacing_updated(struct bt_conn *conn,
+                            const struct bt_conn_le_frame_space_updated *params)
+{
+    ARG_UNUSED(conn);
+    printk("YIFS status=%u space_us=%u\n", params->status, params->frame_space);
+    atomic_cas(&phase, LINK_FRAME_SPACE, params->status ? LINK_ACTIVE : LINK_RATE);
+}
+
+BT_CONN_CB_DEFINE(callbacks) = {
+    .connected = connected,
+    .disconnected = disconnected,
+    .le_phy_updated = phy_updated,
+    .conn_rate_changed = rate_changed,
+    .frame_space_updated = spacing_updated,
+};
+
+static uint16_t minimum_us;
+
+static void update_link(struct bt_conn *conn)
+{
+    switch (atomic_get(&phase)) {
+    case LINK_PHY:
+        if (atomic_get(&phy_2m)) {
+            if (!atomic_get(&sci_enabled) || !minimum_us) {
+                atomic_cas(&phase, LINK_PHY, LINK_ACTIVE);
+                break;
+            }
+            const struct bt_conn_le_frame_space_update_param spacing = {
+                .phys = BT_HCI_LE_FRAME_SPACE_UPDATE_PHY_2M_MASK,
+                .spacing_types = BT_CONN_LE_FRAME_SPACE_TYPES_MASK_ACL_IFS,
+                .frame_space_max = 150,
+            };
+            atomic_set(&phase, LINK_FRAME_SPACE);
+            int err = bt_conn_le_frame_space_update(conn, &spacing);
+            if (err) {
+                atomic_cas(&phase, LINK_FRAME_SPACE, LINK_ACTIVE);
+                printk("YIFS request=%d\n", err);
+            }
+        } else if ((int32_t)(k_uptime_get_32() - phase_deadline) >= 0) {
+            int err = bt_conn_le_phy_update(conn, BT_CONN_LE_PHY_PARAM_2M);
+            phase_deadline = k_uptime_get_32() + 2000;
+            if (err && err != -EALREADY && err != -EBUSY) {
+                atomic_cas(&phase, LINK_PHY, LINK_ACTIVE);
+                printk("YPHY request=%d\n", err);
+            }
+        }
+        break;
+    case LINK_RATE: {
+        const struct bt_conn_le_conn_rate_param rate = {
+            .interval_min_125us = minimum_us / 125,
+            .interval_max_125us = 60,
+            .subrate_min = 1,
+            .subrate_max = 1,
+            .supervision_timeout_10ms = 400,
+            .min_ce_len_125us = BT_HCI_LE_SCI_CE_LEN_MIN_125US,
+            .max_ce_len_125us = BT_HCI_LE_SCI_CE_LEN_MAX_125US,
+        };
+        atomic_set(&phase, LINK_ACTIVE);
+        printk("YSCI request=%d min_us=%u\n", bt_conn_le_conn_rate_request(conn, &rate),
+               minimum_us);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+/* ST LSM6DS3TR-C, datasheet sections 4.2 and 9. */
+enum imu_register {
+    WHO_AM_I = 0x0f,
+    CTRL1_XL = 0x10,
+    CTRL2_G = 0x11,
+    CTRL3_C = 0x12,
+    OUTX_L_G = 0x22,
+};
+
+static int motion_init(void)
+{
+    if (!i2c_is_ready_dt(&imu)) {
+        return -ENODEV;
+    }
+    uint8_t id;
+    int err = i2c_reg_read_byte_dt(&imu, WHO_AM_I, &id);
+    if (err || id != 0x6a) {
+        return err ? err : -ENODEV;
+    }
+
+    /* Block data update, address auto-increment, 208 Hz at 4 g and 500 dps. */
+    err = i2c_reg_write_byte_dt(&imu, CTRL3_C, 0x44);
+    if (!err) {
+        err = i2c_reg_write_byte_dt(&imu, CTRL1_XL, 0x58);
+    }
+    if (!err) {
+        err = i2c_reg_write_byte_dt(&imu, CTRL2_G, 0x54);
+    }
+    return err;
+}
+
+static int read_motion(struct vector *gyro, struct vector *accel)
+{
+    uint8_t sample[12];
+    int err = i2c_burst_read_dt(&imu, OUTX_L_G, sample, sizeof(sample));
+    if (err) {
+        return err;
+    }
+    const float gyro_scale = 0.0175f * (3.14159265359f / 180.0f);
+    const float accel_scale = 0.000122f;
+    *gyro = (struct vector){
+        (int16_t)sys_get_le16(sample) * gyro_scale,
+        -(int16_t)sys_get_le16(sample + 2) * gyro_scale,
+        -(int16_t)sys_get_le16(sample + 4) * gyro_scale,
+    };
+    *accel = (struct vector){
+        -(int16_t)sys_get_le16(sample + 6) * accel_scale,
+        (int16_t)sys_get_le16(sample + 8) * accel_scale,
+        (int16_t)sys_get_le16(sample + 10) * accel_scale,
+    };
+    return 0;
+}
+
+static void push_byte(uint8_t b, uint8_t *buf, size_t *length)
+{
+    if (b == 0x7e || b == 0x7d) {
+        buf[(*length)++] = 0x7d;
+        b ^= 0x20;
+    }
+    buf[(*length)++] = b;
+}
+
+static size_t encode(uint8_t *buf)
+{
+    uint8_t raw[13] = {0x80};
+    for (size_t i = 0, j = 1; i < 8; i += 2, j += 3) {
+        uint16_t a = channels[i], b = channels[i + 1];
+        raw[j] = a;
+        raw[j + 1] = ((a >> 4) & 0xf0) | ((b >> 4) & 0xf);
+        raw[j + 2] = ((b << 4) & 0xf0) | (b >> 8);
+    }
+    uint8_t checksum = 0;
+    size_t length = 0;
+    buf[length++] = 0x7e;
+    for (size_t i = 0; i < ARRAY_SIZE(raw); i++) {
+        checksum ^= raw[i];
+        push_byte(raw[i], buf, &length);
+    }
+    push_byte(checksum, buf, &length);
+    buf[length++] = 0x7e;
+    return length;
+}
+
+static void notified(struct bt_conn *conn, void *user_data)
+{
+    ARG_UNUSED(conn);
+    ARG_UNUSED(user_data);
+    atomic_clear(&in_flight);
+}
+
+static int notify(struct bt_conn *conn, const uint8_t *data, size_t length)
+{
+    if (length > bt_gatt_get_mtu(conn) - 3U) {
+        return -EMSGSIZE;
+    }
+    if (!atomic_cas(&in_flight, 0, 1)) {
+        return -EAGAIN;
+    }
+    struct bt_gatt_notify_params params = {
+        .attr = &trainer.attrs[2],
+        .data = data,
+        .len = length,
+        .func = notified,
+    };
+    int err = bt_gatt_notify_cb(conn, &params);
+    if (err) {
+        atomic_clear(&in_flight);
+    }
+    return err;
+}
+
+static void exchanged(struct bt_conn *conn, uint8_t err, struct bt_gatt_exchange_params *params)
+{
+    ARG_UNUSED(conn);
+    ARG_UNUSED(err);
+    ARG_UNUSED(params);
+}
+
+static struct bt_gatt_exchange_params exchange = {.func = exchanged};
+
+static unsigned channel_displacement(void)
+{
+    unsigned displacement = 0;
+    for (size_t i = 0; i < ARRAY_SIZE(stationary); i++) {
+        displacement = MAX(displacement, (unsigned)abs((int)channels[i] - stationary[i]));
+    }
+    return displacement;
+}
+
+static void motion_response(uint32_t sample_us, uint32_t fusion_us)
+{
+    if (!moving) {
+        return;
+    }
+    if (sample_us == onset_us) {
+        onset_fusion_us = fusion_us;
+    }
+    unsigned displacement = channel_displacement();
+    if (displacement >= 1 && !first_count_us) {
+        first_count_us = sample_us;
+    }
+    if (displacement >= CHANNEL_THRESHOLD && !three_counts_us) {
+        three_counts_us = sample_us;
+        if (active_trace) {
+            active_trace->three_counts_us = sample_us;
+            moving = false;
+        }
+    }
+}
+
+static void send_channels(struct bt_conn *conn, uint32_t sample_us, bool injected)
+{
+    if (!atomic_get(&subscribed)) {
+        return;
+    }
+    if (!exchange_requested) {
+        exchange_requested = true;
+        bt_gatt_exchange_mtu(conn, &exchange);
+    }
+    if (!boot_sent) {
+        const uint8_t crlf[] = {'\r', '\n'};
+        boot_sent = notify(conn, crlf, sizeof(crlf)) == 0;
+        return;
+    }
+    bool tag = moving && !active_trace && channel_displacement() >= trace_threshold;
+    uint8_t sequence = next_sequence % 255 + 1;
+    if (tag || injected) {
+        channels[7] = 1000 + sequence;
+    }
+    uint8_t buffer[30];
+    size_t size = encode(buffer);
+    channels[7] = NEUTRAL;
+    uint32_t notify_us = injected ? now_us() : 0;
+    int result = notify(conn, buffer, size);
+    if (injected) {
+        next_sequence = sequence;
+        printk("YINJECT %u %u %u %u %d\n", sequence, sample_us, notify_us, channels[0], result);
+    }
+    if (result) {
+        skipped++;
+        if (tag) {
+            rejected_notifications++;
+        }
+        return;
+    }
+    notifications++;
+    if (tag) {
+        next_sequence = sequence;
+        active_trace = &traces[trace_count++ % TRACE_SIZE];
+        *active_trace = (struct trace){
+            .onset_us = onset_us,
+            .sample_us = sample_us,
+            .sequence = sequence,
+            .channels = {channels[0], channels[1], channels[2]},
+            .first_count_us = first_count_us,
+            .three_counts_us = three_counts_us,
+            .onset_fusion_us = onset_fusion_us,
+            .rejected_notifications = rejected_notifications,
+        };
+        moving = !three_counts_us;
+        quiet_samples = 0;
+    }
+}
+
+static void motion_trace(struct vector gyro, uint32_t sample_us)
+{
+    if (!armed) {
+        return;
+    }
+    if (moving && sample_us - onset_us > MOTION_WINDOW_US) {
+        moving = false;
+        quiet_samples = 0;
+    }
+    if (moving) {
+        return;
+    }
+    float speed = orientation_speed(gyro);
+    if (speed < QUIET_THRESHOLD) {
+        if (quiet_samples < QUIET_SAMPLES) {
+            quiet_samples++;
+        }
+        if (quiet_samples == QUIET_SAMPLES) {
+            memcpy(stationary, channels, sizeof(stationary));
+        }
+    } else if (quiet_samples == QUIET_SAMPLES && speed >= MOTION_THRESHOLD) {
+        moving = true;
+        onset_us = sample_us;
+        first_count_us = 0;
+        three_counts_us = 0;
+        onset_fusion_us = 0;
+        rejected_notifications = 0;
+        active_trace = NULL;
+        motion_triggers++;
+    } else if (quiet_samples < QUIET_SAMPLES) {
+        quiet_samples = 0;
+    }
+}
+
+static void disconnect_peer(struct bt_conn *conn, void *unused)
+{
+    ARG_UNUSED(unused);
+    bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+}
+
+static void usb_commands(void)
+{
+    static char command[24];
+    static size_t length;
+    unsigned char ch;
+    while (yacht_usb_rx_read(&ch)) {
+        if (ch != '\r' && ch != '\n') {
+            if (length < sizeof(command) - 1) {
+                command[length++] = ch;
+            }
+            continue;
+        }
+        command[length] = 0;
+        length = 0;
+        if (!strcmp(command, "T")) {
+            printk("YTIME %u\n", now_us());
+        } else if (!strcmp(command, "STATUS")) {
+            printk("YACHT interval_us=%ld phy2m=%ld sci=%ld phase=%ld ccc=%ld "
+                   "samples=%u errors=%u sent=%u skipped=%u channels=%u,%u,%u events=%u "
+                   "triggers=%u quiet=%u\n",
+                   (long)atomic_get(&interval_us), (long)atomic_get(&phy_2m),
+                   (long)atomic_get(&sci_enabled), (long)atomic_get(&phase),
+                   (long)atomic_get(&subscribed), sample_count, sensor_errors, notifications,
+                   skipped, channels[0], channels[1], channels[2], trace_count, motion_triggers,
+                   quiet_samples);
+        } else if (!strcmp(command, "ARM") || !strcmp(command, "ARM1") ||
+                   !strcmp(command, "STOP")) {
+            armed = strcmp(command, "STOP") != 0;
+            trace_threshold = !strcmp(command, "ARM1") ? 1 : CHANNEL_THRESHOLD;
+            moving = false;
+            quiet_samples = 0;
+            printk("YTRACE armed=%d\n", armed);
+        } else if (!strcmp(command, "DETAIL")) {
+            uint32_t first = trace_count > TRACE_SIZE ? trace_count - TRACE_SIZE : 0;
+            for (uint32_t i = first; i < trace_count; i++) {
+                const struct trace *e = &traces[i % TRACE_SIZE];
+                printk("D %u %u %u %u %u %u\n", e->sequence, e->onset_us, e->first_count_us,
+                       e->three_counts_us, e->onset_fusion_us, e->rejected_notifications);
+            }
+            printk("YDETAIL END\n");
+        } else if (!strcmp(command, "TRACE")) {
+            uint32_t first = trace_count > TRACE_SIZE ? trace_count - TRACE_SIZE : 0;
+            for (uint32_t i = first; i < trace_count; i++) {
+                const struct trace *event = &traces[i % TRACE_SIZE];
+                printk("Y %u %u %u %u %u %u\n", event->sequence, event->onset_us, event->sample_us,
+                       event->channels[0], event->channels[1], event->channels[2]);
+            }
+            printk("YTRACE END\n");
+        } else if (!strcmp(command, "LEGACY") || !strcmp(command, "SCI")) {
+            atomic_set(&sci_enabled, !strcmp(command, "SCI"));
+            bt_conn_foreach(BT_CONN_TYPE_LE, disconnect_peer, NULL);
+        } else if (!strcmp(command, "INJECT")) {
+            inject_pending = !armed && boot_sent && atomic_get(&subscribed);
+            if (!inject_pending) {
+                printk("YINJECT BUSY\n");
+            }
+        } else if (!strcmp(command, "CAL")) {
+            atomic_set(&recalibrate, 1);
+        } else if (!strcmp(command, "CENTER")) {
+            atomic_set(&recenter, 1);
+        } else if (!strcmp(command, "UF2")) {
+            for (int i = 0; i < 10; i++) {
+                show_status(true, false, true);
+                k_sleep(K_MSEC(10));
+            }
+            NRF_POWER->GPREGRET = 0x57;
+            sys_reboot(SYS_REBOOT_COLD);
+        }
+    }
+}
+
+static void find_connected(struct bt_conn *candidate, void *data)
+{
+    struct bt_conn **result = data;
+    struct bt_conn_info info;
+    if (!*result && !bt_conn_get_info(candidate, &info) && info.state == BT_CONN_STATE_CONNECTED) {
+        *result = bt_conn_ref(candidate);
+    }
+}
+
+int main(void)
+{
+    int usb_error = yacht_usb_rx_start(console);
+    if (usb_error) {
+        printk("YACHT USB setup=%d\n", usb_error);
+    }
+    struct vector accumulated = {0}, gyro, accel;
+    uint32_t calibration_samples = 0;
+    for (int i = 0; i < 400; i++) {
+        show_status(false, false, false);
+        usb_commands();
+        k_sleep(K_MSEC(5));
+    }
+    printk("YACHT boot\n");
+    int err = bt_enable(NULL);
+    if (err) {
+        printk("YACHT Bluetooth startup err=%d\n", err);
+        while (true) {
+            show_status(false, true, false);
+            usb_commands();
+            k_sleep(K_MSEC(10));
+        }
+    }
+    err = bt_conn_le_read_min_conn_interval(&minimum_us);
+    printk("YACHT SCI minimum_us=%u result=%d\n", minimum_us, err);
+    gpio_pin_configure(gpio0, 28, GPIO_INPUT | GPIO_PULL_UP);
+    int imu_error = motion_init();
+    printk("YACHT IMU startup=%d\n", imu_error);
+    atomic_set(&advertise_requested, 1);
+
+    int64_t next = k_uptime_ticks();
+    uint32_t last_sample = now_us();
+    uint32_t next_led_ms = 0;
+    bool sensor_failed = false;
+    while (true) {
+        usb_commands();
+        if (atomic_cas(&recalibrate, 1, 0)) {
+            accumulated = (struct vector){0};
+            calibration_samples = 0;
+            moving = false;
+            quiet_samples = 0;
+        }
+        if (atomic_cas(&advertise_requested, 1, 0)) {
+            boot_sent = false;
+            exchange_requested = false;
+            err = bt_le_adv_start(BT_LE_ADV_CONN_FAST_1, advertising, ARRAY_SIZE(advertising), NULL,
+                                  0);
+            if (err && err != -EALREADY) {
+                atomic_set(&advertise_requested, 1);
+            }
+        }
+
+        struct bt_conn *conn = NULL;
+        if (atomic_get(&phase)) {
+            bt_conn_foreach(BT_CONN_TYPE_LE, find_connected, &conn);
+        }
+        if (conn) {
+            update_link(conn);
+        }
+        bool injected = false;
+        if (!imu_error && !read_motion(&gyro, &accel)) {
+            sensor_failed = false;
+            uint32_t sample_us = now_us();
+            float dt = CLAMP(sample_us - last_sample, 1000, 20000) / 1.0e6f;
+            last_sample = sample_us;
+            sample_count++;
+            if (calibration_samples < 200) {
+                accumulated.x += gyro.x;
+                accumulated.y += gyro.y;
+                accumulated.z += gyro.z;
+                if (++calibration_samples == 200) {
+                    orientation_calibrate((struct vector){
+                        accumulated.x / 200,
+                        accumulated.y / 200,
+                        accumulated.z / 200,
+                    });
+                    orientation_recenter(accel);
+                }
+            } else {
+                static bool reset_pressed;
+                bool pressed = gpio_pin_get(gpio0, 28) == 0;
+                if (atomic_cas(&recenter, 1, 0) || (pressed && !reset_pressed)) {
+                    orientation_recenter(accel);
+                    moving = false;
+                    quiet_samples = 0;
+                }
+                reset_pressed = pressed;
+                if (inject_pending) {
+                    inject_pending = false;
+                    injected = conn && atomic_get(&subscribed);
+                    if (injected) {
+                        gyro = orientation_simulated_gyro(next_sequence % 2 ? -4.0f : 4.0f);
+                    } else {
+                        printk("YINJECT BUSY\n");
+                    }
+                }
+                motion_trace(gyro, sample_us);
+                uint32_t fusion_start_us = moving && sample_us == onset_us ? now_us() : 0;
+                orientation_update(gyro, accel, dt, channels);
+                if (moving) {
+                    motion_response(sample_us, fusion_start_us ? now_us() - fusion_start_us : 0);
+                }
+            }
+            if (conn) {
+                send_channels(conn, sample_us, injected);
+            }
+        } else {
+            sensor_errors++;
+            sensor_failed = true;
+        }
+        uint32_t now_ms = k_uptime_get_32();
+        if ((int32_t)(now_ms - next_led_ms) >= 0) {
+            show_status(true, sensor_failed, false);
+            next_led_ms = now_ms + 10;
+        }
+        if (conn) {
+            bt_conn_unref(conn);
+        }
+        next += k_us_to_ticks_near64(SAMPLE_PERIOD_US);
+        if (next < k_uptime_ticks()) {
+            next = k_uptime_ticks();
+        }
+        k_sleep(K_TIMEOUT_ABS_TICKS(next));
+    }
+}
