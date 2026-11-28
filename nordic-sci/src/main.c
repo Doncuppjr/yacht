@@ -1,4 +1,5 @@
 #include "orientation.h"
+#include "magnetometer.h"
 #include "usb_rx.h"
 
 #include <hal/nrf_power.h>
@@ -504,6 +505,12 @@ static void disconnect_peer(struct bt_conn *conn, void *unused)
     bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 }
 
+static struct vector latest_accel;
+#ifdef YACHT_MAG_CALIBRATED
+static bool magnetic_assist;
+static uint32_t magnetic_used;
+#endif
+
 static void usb_commands(void)
 {
     static char command[24];
@@ -520,6 +527,27 @@ static void usb_commands(void)
         length = 0;
         if (!strcmp(command, "T")) {
             printk("YTIME %u\n", now_us());
+        } else if (!strcmp(command, "MAG")) {
+            struct magnetic_sample sample = magnetometer_latest();
+            printk("YMAG id=%02x err=%d seq=%u age=%u x=%d y=%d z=%d ax=%d ay=%d az=%d\n",
+                   sample.id, sample.error, sample.sequence,
+                   k_uptime_get_32() - sample.time_ms, sample.x, sample.y, sample.z,
+                   (int)(latest_accel.x * 1000), (int)(latest_accel.y * 1000),
+                   (int)(latest_accel.z * 1000));
+        } else if (!strcmp(command, "MAGSTAT")) {
+#ifdef YACHT_MAG_CALIBRATED
+            printk("YMAGSTAT calibrated=1 enabled=%d used=%u heading_cd=%d\n",
+                   magnetic_assist, magnetic_used, orientation_magnetic_heading());
+#else
+            printk("YMAGSTAT calibrated=0 enabled=0 used=0 heading_cd=-1\n");
+#endif
+#ifdef YACHT_MAG_CALIBRATED
+        } else if (!strcmp(command, "MAGON") || !strcmp(command, "MAGOFF")) {
+            magnetic_assist = !strcmp(command, "MAGON");
+            orientation_clear_heading();
+            printk("YMAGSTAT calibrated=1 enabled=%d used=%u heading_cd=%d\n",
+                   magnetic_assist, magnetic_used, orientation_magnetic_heading());
+#endif
         } else if (!strcmp(command, "STATUS")) {
             printk("YACHT interval_us=%ld phy2m=%ld sci=%ld phase=%ld ccc=%ld "
                    "samples=%u errors=%u sent=%u skipped=%u channels=%u,%u,%u events=%u "
@@ -646,6 +674,7 @@ int main(void)
         }
         bool injected = false;
         if (!imu_error && !read_motion(&gyro, &accel)) {
+            latest_accel = accel;
             sensor_failed = false;
             uint32_t sample_us = now_us();
             float dt = CLAMP(sample_us - last_sample, 1000, 20000) / 1.0e6f;
@@ -683,6 +712,18 @@ int main(void)
                 }
                 motion_trace(gyro, sample_us);
                 uint32_t fusion_start_us = moving && sample_us == onset_us ? now_us() : 0;
+#ifdef YACHT_MAG_CALIBRATED
+                if (magnetic_assist) {
+                    static uint32_t magnetic_sequence;
+                    struct vector field;
+                    float magnetic_dt;
+                    if (magnetometer_heading_sample(accel, &magnetic_sequence, &field, &magnetic_dt) &&
+                        !injected && orientation_speed(gyro) < 0.7f &&
+                        orientation_correct_heading(field, magnetic_dt)) {
+                        magnetic_used++;
+                    }
+                }
+#endif
                 orientation_update(gyro, accel, dt, channels);
                 if (moving) {
                     motion_response(sample_us, fusion_start_us ? now_us() - fusion_start_us : 0);

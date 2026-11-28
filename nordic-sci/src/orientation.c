@@ -11,6 +11,11 @@ static struct quaternion q = {1, 0, 0, 0};
 static struct quaternion offset = {1, 0, 0, 0};
 static struct vector bias;
 
+#ifdef YACHT_MAG_CALIBRATED
+static struct vector heading_reference;
+static bool heading_ready;
+#endif
+
 static struct quaternion normalized(struct quaternion a)
 {
     float norm = sqrtf(a.w * a.w + a.x * a.x + a.y * a.y + a.z * a.z);
@@ -49,6 +54,9 @@ void orientation_recenter(struct vector a)
     offset = w < 0.00001f ? (struct quaternion){0, 1, 0, 0}
                           : normalized((struct quaternion){w, a.y / norm, -a.x / norm, 0});
     q = (struct quaternion){1, 0, 0, 0};
+#ifdef YACHT_MAG_CALIBRATED
+    orientation_clear_heading();
+#endif
 }
 
 static struct vector corrected(struct vector g)
@@ -113,3 +121,51 @@ void orientation_update(struct vector g, struct vector a, float dt, uint16_t cha
     channels[1] = channel(asinf(CLAMP(2 * (q.w * q.y - q.x * q.z), -1.0f, 1.0f)));
     channels[2] = channel(atan2f(2 * (q.x * q.y + q.w * q.z), 1 - 2 * (q.y * q.y + q.z * q.z)));
 }
+
+#ifdef YACHT_MAG_CALIBRATED
+void orientation_clear_heading(void)
+{
+    heading_ready = false;
+}
+
+/* Magnetic heading in centidegrees, or -1 before the reference is acquired. */
+int orientation_magnetic_heading(void)
+{
+    if (!heading_ready) {
+        return -1;
+    }
+    struct vector forward = rotate(q, rotate(offset, (struct vector){1, 0, 0}));
+    if (forward.x * forward.x + forward.y * forward.y < 0.01f) {
+        return -1;
+    }
+    float yaw = atan2f(forward.y, forward.x);
+    float north = atan2f(heading_reference.y, heading_reference.x);
+    /* Compass bearings increase clockwise about the up axis. */
+    return ((int)lroundf((north - yaw) * (18000.0f / 3.14159265359f)) + 36000) % 36000;
+}
+
+bool orientation_correct_heading(struct vector field, float dt)
+{
+    /* Work in the recentered world frame and correct about gravity only. */
+    struct vector world = rotate(q, rotate(offset, field));
+    if (world.x * world.x + world.y * world.y < 0.15f * 0.15f) {
+        return false;
+    }
+    if (!heading_ready) {
+        heading_reference = world;
+        heading_ready = true;
+        return true;
+    }
+    float error = atan2f(world.x * heading_reference.y - world.y * heading_reference.x,
+                         world.x * heading_reference.x + world.y * heading_reference.y);
+    /* 8 s time constant, capped at 2 degrees/s. The gyro handles motion. */
+    float half_step = 0.5f * dt * CLAMP(error / 8.0f, -0.0349066f, 0.0349066f);
+    q = normalized((struct quaternion){
+        q.w - half_step * q.z,
+        q.x - half_step * q.y,
+        q.y + half_step * q.x,
+        q.z + half_step * q.w,
+    });
+    return true;
+}
+#endif

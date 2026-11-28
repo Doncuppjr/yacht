@@ -19,6 +19,47 @@ and ANCHOR forwarded valid frames. The first firmware trials enumerated over
 USB, but the CDC receiver stalled until interrupt-driven receive was enabled.
 The targeted virtual USB regression reproduces the stall and checks the fix.
 
+## Optional QMC5883L heading reference
+
+Connect the QMC5883L breakout to 3.3 V and GND, with SDA on D4 and SCL
+on D5. Attach it rigidly to the XIAO in the final mounting position.
+The external I²C bus runs in a separate thread. The onboard IMU and the
+trainer path continue if the compass is missing. The `MAG` USB command
+reports the chip ID, read error, sample age and raw axes. For a QMC5883L
+at I²C address `0x0d`, expect `id=ff`, `err=0`, and an increasing sequence.
+
+Flash a regular build and install the host tool dependencies with
+`python3 -m pip install numpy pyserial`. With the tracker away from
+steel, magnets and large currents, start a capture on its USB serial port:
+
+```sh
+python3 nordic-sci/tools/calibrate_magnetometer.py calibration.csv \
+  --port /dev/ttyACM0 --seconds 75 --header /absolute/path/yacht-mag.h
+```
+
+Turn the entire assembly slowly. Pause with each face up for a few seconds
+and include tilted poses with varied roll, pitch and yaw. The tool uses
+the paired gravity readings to learn the compass mounting rotation into
+the IMU frame. It fits hard-iron offset and a full soft-iron matrix, and
+rejects sparse or inconsistent data. To re-fit saved readings, omit
+`--port`. Recalibrate after moving the sensor or changing nearby hardware.
+
+To install the calibration, append
+`-- -DYACHT_MAG_CALIBRATION=/absolute/path/yacht-mag.h` to the build command
+below. After flashing the resulting UF2, use `MAGON` to enable the reference
+for the current boot and `MAGOFF` to disable it. `MAGSTAT` shows whether a
+calibration is present, whether assistance is enabled, how many compass
+samples passed the checks, and the magnetic heading in centidegrees when
+the reference is established.
+
+D2 and `CENTER` still set the user's forward direction for trainer yaw.
+Once the tracker is steady, the first valid compass sample anchors that
+direction to the local magnetic field. The gyro still tracks fast turns at
+200 Hz. The compass steers yaw slowly, up to 2°/s, and samples with stale
+data, unexpected field strength or inclination, rapid rotation or
+acceleration are skipped. Heading is relative to magnetic north and can be
+wrong near local magnetic interference.
+
 ## Status LEDs
 
 The XIAO Sense RGB LEDs use the same colors and cadence as Nordic ANCHOR.
