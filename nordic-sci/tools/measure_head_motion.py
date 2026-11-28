@@ -22,11 +22,18 @@ PHASES = (
     (80, 105, "mixed"),
     (105, 120, "still_end"),
 )
+MOUNT_PHASES = (
+    (0, 8, "forward"),
+    (8, 23, "nod_up"),
+    (23, 28, "forward_mid"),
+    (28, 44, "roll_right"),
+    (44, 53, "forward_return"),
+)
 MAG_COUNTS = ("mag_used", "mag_fast", "mag_stale", "mag_field",
               "mag_accel", "mag_dip", "mag_other")
 
 
-def capture(device, output):
+def capture(device, output, phases):
     rows = []
     with Serial(device, 115200, timeout=.1, exclusive=True) as usb, output.open(
         "w", newline=""
@@ -36,15 +43,16 @@ def capture(device, output):
         writer.writeheader()
         start = time.monotonic()
         phase = 0
+        duration = phases[-1][1]
         try:
-            while (tick := time.monotonic()) - start < 120:
+            while (tick := time.monotonic()) - start < duration:
                 row = query(usb, "HTTRACE", "YHT")
                 elapsed = (row["ms"] - initial["ms"]) % 2**32 / 1000
-                if elapsed >= 120:
+                if elapsed >= duration:
                     break
-                while elapsed >= PHASES[phase][1]:
+                while elapsed >= phases[phase][1]:
                     phase += 1
-                row.update(seconds=elapsed, phase=PHASES[phase][2])
+                row.update(seconds=elapsed, phase=phases[phase][2])
                 rows.append(row)
                 writer.writerow(row)
                 file.flush()
@@ -96,8 +104,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path)
     parser.add_argument("--port", required=True)
+    parser.add_argument("--head-mount", action="store_true",
+                        help="capture the shorter forward, nod-up, and right-roll calibration")
     args = parser.parse_args()
-    print(json.dumps(summarize(capture(args.port, args.csv)), indent=2))
+    if args.head_mount:
+        rows = capture(args.port, args.csv, MOUNT_PHASES)
+        print(f"Captured {len(rows)} rows for head-mount calibration")
+    else:
+        print(json.dumps(summarize(capture(args.port, args.csv, PHASES)), indent=2))
 
 
 if __name__ == "__main__":

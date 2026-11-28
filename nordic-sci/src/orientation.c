@@ -3,6 +3,10 @@
 #include <math.h>
 #include <zephyr/sys/util.h>
 
+#ifdef YACHT_HEAD_MOUNT_CALIBRATED
+#include "yacht_head_mount.h"
+#endif
+
 struct quaternion {
     float w, x, y, z;
 };
@@ -73,6 +77,16 @@ void orientation_recenter(struct vector a)
     float w = 1 + a.z / norm;
     offset = w < 0.00001f ? (struct quaternion){0, 1, 0, 0}
                           : normalized((struct quaternion){w, a.y / norm, -a.x / norm, 0});
+#ifdef YACHT_HEAD_MOUNT_CALIBRATED
+    /* Align the leveled pitch and roll axes to the goggles before fusion. */
+    const struct quaternion level = offset;
+    offset = (struct quaternion){
+        head_mount_half_cos * level.w - head_mount_half_sin * level.z,
+        head_mount_half_cos * level.x - head_mount_half_sin * level.y,
+        head_mount_half_cos * level.y + head_mount_half_sin * level.x,
+        head_mount_half_cos * level.z + head_mount_half_sin * level.w,
+    };
+#endif
     q = (struct quaternion){1, 0, 0, 0};
 #ifdef YACHT_MAG_CALIBRATED
     orientation_clear_heading();

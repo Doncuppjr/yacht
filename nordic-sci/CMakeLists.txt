@@ -35,3 +35,12 @@ if(YACHT_MOTION_TRACE)
   endif()
   target_compile_definitions(app PRIVATE YACHT_MOTION_TRACE)
 endif()
+
+set(YACHT_HEAD_MOUNT_CALIBRATION "" CACHE FILEPATH "Pitch and roll alignment for these goggles")
+if(YACHT_HEAD_MOUNT_CALIBRATION)
+  get_filename_component(head_mount_path "${YACHT_HEAD_MOUNT_CALIBRATION}" ABSOLUTE
+                         BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+  configure_file("${head_mount_path}" "${CMAKE_CURRENT_BINARY_DIR}/yacht_head_mount.h" COPYONLY)
+  target_include_directories(app PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_compile_definitions(app PRIVATE YACHT_HEAD_MOUNT_CALIBRATED)
+endif()

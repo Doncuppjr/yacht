@@ -125,6 +125,24 @@ the tracker physically returned to the mark when interpreting center
 error. This USB trace is for tuning the estimator, and it uses extra
 processing that should be disabled for link latency measurements.
 
+### Align the tracker to the goggles
+
+Use the motion-trace firmware with `YACHT_HEAD_MOUNT_CALIBRATION` empty for
+the capture. Pick a mark straight ahead and keep still for the gyro zero.
+Hold forward for 8 s, repeat upward nods until 23 s, hold forward until
+28 s, repeat right-ear-down rolls until 44 s, then return forward until
+53 s. Each gesture should begin at neutral.
+
+```sh
+python3 nordic-sci/tools/measure_head_motion.py mount.csv --port /dev/ttyACM0 --head-mount
+python3 nordic-sci/tools/calibrate_head_mount.py mount.csv --header /absolute/path/yacht-goggles.h
+```
+
+Build and flash with `-DYACHT_HEAD_MOUNT_CALIBRATION=/absolute/path/yacht-goggles.h`.
+This aligns the leveled pitch and roll axes to the actual goggles. Repeat
+the capture if the tracker mount rotates relative to the goggles. The
+compass fit still describes the QMC5883L's orientation relative to the IMU.
+
 ## Status LEDs
 
 The XIAO Sense RGB LEDs use the same colors and cadence as Nordic ANCHOR.
