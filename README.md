@@ -6,6 +6,8 @@ Derived from [ysoldak/HeadTracker](https://github.com/ysoldak/HeadTracker); this
 
 ## Native Nordic TX15 bench
 
+See the [YACHT parts list and enclosure prototype](BOM.md).
+
 Build the [native nRF Connect SDK 3.3.0 application](nordic-sci/)
 for XIAO nRF52840 Sense to reproduce the 875 µs ANCHOR trainer link.
 The guide includes LED meanings, the virtual USB regression, physical

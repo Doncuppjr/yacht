@@ -1,0 +1,43 @@
+# YACHT bill of materials
+
+For one native Nordic YACHT head tracker with a QMC5883L heading reference.
+
+| Qty | Part | Specification and source |
+| ---: | --- | --- |
+| 1 | Seeed Studio XIAO nRF52840 **Sense** | [Seeed SKU `102010469`](https://www.seeedstudio.com/Seeed-XIAO-BLE-Sense-nRF52840-p-5253.html). The onboard IMU supplies the gyro and accelerometer data used by YACHT. |
+| 1 | QMC5883L compass breakout | [AITRIP GY-271, ASIN `B08ZHKDJHD`](https://www.amazon.com/dp/B08ZHKDJHD). YACHT expects the QMC5883L at I²C address `0x0D`. The listing contains multiple boards; one is used per tracker. |
+| 1 | 302020 1S Li‑Po pouch cell | 3.7 V nominal, 4.2 V charge termination. Select the **302020** size at the [specified battery listing, ASIN `B0GZ98JRZ2`](https://www.amazon.com/dp/B0GZ98JRZ2). The nominal cell body is **3 × 20 × 20 mm**. Check the selected variant's capacity and the finished size with its leads and protection circuit. [302020 size reference](https://www.dnkpower.com/lithium-polymer-battery-lipo-battery/). |
+| 1 | Printed enclosure prototype | [Enclosure STL](case/nordic-yacht-enclosure-prototype.stl). See the fit checks below. |
+| 1 set | Stack pins and hookup wire | Use 2.54 mm pins for the aligned compass signal pads and short wires where needed. Attach the compass rigidly to the XIAO. |
+
+## Compass and battery connections
+
+| XIAO Sense | Connection |
+| --- | --- |
+| `D4` | Compass `SDA` |
+| `D5` | Compass `SCL` |
+| `3V3` | Compass supply |
+| `GND` | Compass ground |
+| `BAT+` and `BAT−` | Cell positive and negative respectively |
+
+Check the pad labels and battery lead polarity before soldering. Keep the compass
+on 3.3 V logic and align the signal labels before joining the two boards.
+
+The battery listing contains several models. Confirm the selected cell's charger
+compatibility from its supplier or datasheet before charging on the XIAO.
+The [Seeed charger guide](https://wiki.seeedstudio.com/XIAO_BLE/#battery-charging-current)
+specifies approximately 50 mA or 100 mA depending on `P0.13`. Use a setting
+within the selected cell's specified limits. If the cell's charge rating is
+unavailable, confirm it before plugging in USB with the cell attached.
+
+## Enclosure prototype
+
+The STL has external bounds of **16.5 × 31 × 24 mm** when imported in
+millimeters. Test-fit the board stack and the actual cell, including its
+protection board and wire exit. Check USB-C and reset access, wire strain relief,
+and how the enclosure is retained on the goggles. Leave clearance around the
+battery pouch to avoid compression or pinching. The file records the current
+prototype geometry and awaits a fit revision.
+
+Build and calibrate with the [Nordic YACHT guide](nordic-sci/README.md).
+See the [ANCHOR BOM](https://github.com/Doncuppjr/anchor/blob/main/BOM.md) for the radio-side module.
