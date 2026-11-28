@@ -56,6 +56,11 @@ static struct vector corrected(struct vector g)
     return (struct vector){g.x - bias.x, g.y - bias.y, g.z - bias.z};
 }
 
+struct vector orientation_simulated_gyro(float roll_rate)
+{
+    return (struct vector){bias.x + roll_rate, bias.y, bias.z};
+}
+
 float orientation_speed(struct vector g)
 {
     g = corrected(g);

@@ -94,3 +94,23 @@ time, both crossing times, fusion duration in microseconds, and rejection
 count. A zero crossing timestamp means the threshold was never reached
 during the event. Both thresholds refer to the largest change across the
 three orientation channels relative to the quiet baseline.
+
+## Synthetic gyro link capture
+
+Use the same wired CRSF bench receiver and a TX15 bench model with no
+actuators attached. The model routes trainer channel 8 to ELRS channel 11
+for the sequence marker and trainer roll to ELRS channel 12. Both mixer
+lines use the ordinary channel scaling. The receiver UART is read at 420000.
+
+```sh
+python3 nordic-sci/tools/measure_gyro_link.py /tmp/gyro-link.json --count 100
+```
+
+Each USB `INJECT` request substitutes one signed 4 rad/s roll gyro sample
+before fusion, with alternating signs and the live accelerometer sample.
+Fusion and the normal trainer notification path run once for that sample.
+YACHT records the sampled input timestamp and the timestamp immediately
+before notification submission. The harness matches the TX15 decoder
+sequence and the first CRC-valid receiver frame with the expected marker
+and roll. The receiver timestamp is taken when the frame is read from the
+host UART. Software timing and USB clock alignment contribute uncertainty.

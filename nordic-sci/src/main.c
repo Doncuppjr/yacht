@@ -50,7 +50,7 @@ static uint16_t channels[8] = {NEUTRAL, NEUTRAL, NEUTRAL, NEUTRAL,
                                NEUTRAL, NEUTRAL, NEUTRAL, NEUTRAL};
 static uint16_t stationary[3];
 static uint32_t quiet_samples, onset_us, motion_triggers;
-static bool armed, moving;
+static bool armed, moving, inject_pending;
 static unsigned trace_threshold = CHANNEL_THRESHOLD;
 static uint32_t first_count_us, three_counts_us, onset_fusion_us;
 static unsigned rejected_notifications;
@@ -355,7 +355,7 @@ static void motion_response(uint32_t sample_us, uint32_t fusion_us)
     }
 }
 
-static void send_channels(struct bt_conn *conn, uint32_t sample_us)
+static void send_channels(struct bt_conn *conn, uint32_t sample_us, bool injected)
 {
     if (!atomic_get(&subscribed)) {
         return;
@@ -371,13 +371,19 @@ static void send_channels(struct bt_conn *conn, uint32_t sample_us)
     }
     bool tag = moving && !active_trace && channel_displacement() >= trace_threshold;
     uint8_t sequence = next_sequence % 255 + 1;
-    if (tag) {
+    if (tag || injected) {
         channels[7] = 1000 + sequence;
     }
     uint8_t buffer[30];
     size_t size = encode(buffer);
     channels[7] = NEUTRAL;
-    if (notify(conn, buffer, size)) {
+    uint32_t notify_us = injected ? now_us() : 0;
+    int result = notify(conn, buffer, size);
+    if (injected) {
+        next_sequence = sequence;
+        printk("YINJECT %u %u %u %u %d\n", sequence, sample_us, notify_us, channels[0], result);
+    }
+    if (result) {
         skipped++;
         if (tag) {
             rejected_notifications++;
@@ -494,6 +500,11 @@ static void usb_commands(void)
         } else if (!strcmp(command, "LEGACY") || !strcmp(command, "SCI")) {
             atomic_set(&sci_enabled, !strcmp(command, "SCI"));
             bt_conn_foreach(BT_CONN_TYPE_LE, disconnect_peer, NULL);
+        } else if (!strcmp(command, "INJECT")) {
+            inject_pending = !armed && boot_sent && atomic_get(&subscribed);
+            if (!inject_pending) {
+                printk("YINJECT BUSY\n");
+            }
         } else if (!strcmp(command, "CAL")) {
             atomic_set(&recalibrate, 1);
         } else if (!strcmp(command, "CENTER")) {
@@ -569,6 +580,7 @@ int main(void)
         if (conn) {
             update_link(conn);
         }
+        bool injected = false;
         if (!imu_error && !read_motion(&gyro, &accel)) {
             uint32_t sample_us = now_us();
             float dt = CLAMP(sample_us - last_sample, 1000, 20000) / 1.0e6f;
@@ -595,6 +607,15 @@ int main(void)
                     quiet_samples = 0;
                 }
                 reset_pressed = pressed;
+                if (inject_pending) {
+                    inject_pending = false;
+                    injected = conn && atomic_get(&subscribed);
+                    if (injected) {
+                        gyro = orientation_simulated_gyro(next_sequence % 2 ? -4.0f : 4.0f);
+                    } else {
+                        printk("YINJECT BUSY\n");
+                    }
+                }
                 motion_trace(gyro, sample_us);
                 uint32_t fusion_start_us = moving && sample_us == onset_us ? now_us() : 0;
                 orientation_update(gyro, accel, dt, channels);
@@ -603,7 +624,7 @@ int main(void)
                 }
             }
             if (conn) {
-                send_channels(conn, sample_us);
+                send_channels(conn, sample_us, injected);
             }
         } else {
             sensor_errors++;
