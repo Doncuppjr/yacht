@@ -23,7 +23,7 @@ jobs:
         run: |
           west init -m https://github.com/nrfconnect/sdk-nrf --mr v3.3.0 "$RUNNER_TEMP/ncs"
           cd "$RUNNER_TEMP/ncs"
-          west update -o=--depth=1
+          west update --narrow -o=--depth=1
           printf 'ZEPHYR_BASE=%s\n' "$PWD/zephyr" >> "$GITHUB_ENV"
       - name: Build SCI firmware
         run: west build --no-sysbuild -b xiao_ble/nrf52840/sense -d build/yacht nordic-sci
