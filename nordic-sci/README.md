@@ -7,9 +7,7 @@ GATT service FFF0 and characteristic FFF6. The default axis mapping is roll,
 pitch, and yaw on channels 1 through 3. Keep the board still for the one-second
 gyro bias calibration at startup. D2 or the `CENTER` CDC command recenters.
 
-The bench build uses fixed settings and a startup bias calibration. The
-TinyGo application remains the production build with saved settings, dynamic
-bias calibration, and PPM operation.
+The firmware uses fixed settings and a startup bias calibration.
 
 ## Bench status
 

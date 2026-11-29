@@ -1,3 +1,7 @@
+# YACHT enclosure and mounts
+
+The [current compass-stack enclosure prototype](nordic-yacht-enclosure-prototype.stl) is described in the [BOM](../BOM.md). The earlier XIAO Sense mounts below use different hardware layouts. Check fit against your assembly.
+
 ## Xiao BLE Sense
 
 The cases designed for Xiao BLE Sense board and SSD1306 128x32 display.  
@@ -58,28 +62,5 @@ Please check `XiaoBle2.3mf` file and pictures for placement and wiring hints.
 <img src="XiaoBle2Closed.jpg" title="XIAO + SSD1306 128x32 on Fatshark Goggles" style="float: left;"/>
 </td><td>
 <img src="XiaoBle2Open.jpg" title="XIAO + SSD1306 128x32 on Fatshark Goggles, wiring" style="float: right;"/>
-</td></tr>
-</table>
-
-
-## Nano 33 BLE
-
-Print `Nano33Ble-Main.stl` on its back, `Nano33Ble-Clip.stl` standing.
-
-`Nano33Ble-Main.stl` has a hole above RGB LED (indicates Bluetooth connection state).  
-Insert a piece of transparent fillament into it, for a light guide.
-
-Glue a piece of little something on the case's reboot button (from inside or outside, your preference) to locate it easier.  
-Board records orientation on boot, so rebooting is a way to reset orientation, no additional buttons needed.  
-Note: Bluetooth connection will break on reboot just to restore quickly after.
-
-Solder 2S balance plug to the board and press-fit it into case -- can power the board from FatShark's battery.  
-There is a place for on/off switch, but that's optional.
-
-<table>
-<tr><td>
-<img src="Nano33BleOnGoggles.jpg" title="Nano 33 BLE on FatShark mounted on the left side" style="float: left;"/>
-</td><td>
-<img src="Nano33BleOpen.jpg" title="Nano 33 BLE on FatShark, wiring" style="float: right;"/>
 </td></tr>
 </table>

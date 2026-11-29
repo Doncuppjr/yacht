@@ -1,0 +1,38 @@
+name: Nordic SCI firmware
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    container: ghcr.io/nrfconnect/sdk-nrf-toolchain:v3.3.0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize nRF Connect SDK 3.3.0
+        run: |
+          west init -m https://github.com/nrfconnect/sdk-nrf --mr v3.3.0 "$RUNNER_TEMP/ncs"
+          cd "$RUNNER_TEMP/ncs"
+          west update -o=--depth=1
+          printf 'ZEPHYR_BASE=%s\n' "$PWD/zephyr" >> "$GITHUB_ENV"
+      - name: Build SCI firmware
+        run: west build --no-sysbuild -b xiao_ble/nrf52840/sense -d build/yacht nordic-sci
+      - name: Verify SCI is enabled
+        run: grep -qx 'CONFIG_BT_SHORTER_CONNECTION_INTERVALS=y' build/yacht/zephyr/.config
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yacht-xiao-nrf52840-sense
+          path: |
+            build/yacht/zephyr/zephyr.uf2
+            build/yacht/zephyr/zephyr.hex
+          if-no-files-found: error

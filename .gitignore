@@ -1,14 +1,10 @@
 .DS_Store
-.vscode
-attic
-build
-softdevice
-releases
-
-# Arduino build artifacts
-ANCHOR/build/
-ANCHOR/dist/
-
-# Browser installer output
-ANCHOR/site/
-.deps/
+.vscode/
+build/
+twister-out/
+__pycache__/
+*.pyc
+*.uf2
+*.hex
+*.elf
+*.map
