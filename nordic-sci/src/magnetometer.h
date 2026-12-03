@@ -9,8 +9,8 @@ struct magnetic_sample {
     uint32_t sequence;
     uint32_t time_ms;
     int error;
-    uint8_t id;
-    int16_t x, y, z;
+    uint8_t id, address;
+    int32_t x, y, z;
 };
 
 struct magnetic_sample magnetometer_latest(void);

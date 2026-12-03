@@ -1,4 +1,7 @@
 #include "magnetometer.h"
+#include "bmm350.h"
+
+#include <string.h>
 
 #include <zephyr/device.h>
 #include <zephyr/drivers/i2c.h>
@@ -17,8 +20,10 @@
 #define QMC_OVERFLOW BIT(1)
 /* OSR 512, +/- 2 G, 50 Hz, continuous measurement. */
 #define QMC_CONTINUOUS 0x05
+#define BMM_COUNTS_PER_MICROTESLA 100
 
 static const struct device *const bus = DEVICE_DT_GET(DT_NODELABEL(xiao_i2c));
+static uint8_t bmm_address;
 static struct k_spinlock sample_lock;
 static struct magnetic_sample latest = {.error = -EAGAIN};
 
@@ -37,7 +42,7 @@ static void publish(const struct magnetic_sample *sample)
     k_spin_unlock(&sample_lock, key);
 }
 
-static int configure(uint8_t *id)
+static int configure_qmc(uint8_t *id)
 {
     if (!device_is_ready(bus)) {
         return -ENODEV;
@@ -53,6 +58,97 @@ static int configure(uint8_t *id)
     return err ? err : i2c_reg_write_byte(bus, QMC_ADDRESS, QMC_CONTROL_1, QMC_CONTINUOUS);
 }
 
+static int read_qmc(struct magnetic_sample *sample)
+{
+    uint8_t status;
+    int err = i2c_reg_read_byte(bus, QMC_ADDRESS, QMC_STATUS, &status);
+    if (err) {
+        return err;
+    }
+    if (!(status & (QMC_READY | QMC_OVERFLOW))) {
+        return -EAGAIN;
+    }
+    uint8_t raw[6];
+    err = i2c_burst_read(bus, QMC_ADDRESS, QMC_DATA, raw, sizeof(raw));
+    if (err) {
+        return err;
+    }
+    if (status & QMC_OVERFLOW) {
+        return -ERANGE;
+    }
+    sample->x = (int16_t)sys_get_le16(&raw[0]);
+    sample->y = (int16_t)sys_get_le16(&raw[2]);
+    sample->z = (int16_t)sys_get_le16(&raw[4]);
+    return 0;
+}
+
+/* SensorAPI handles the BMM350's two I2C dummy bytes and factory compensation. */
+static BMM350_INTF_RET_TYPE bmm_read(uint8_t reg, uint8_t *data, uint32_t len, void *context)
+{
+    return i2c_write_read(bus, *(const uint8_t *)context, &reg, 1, data, len) ? -1 : 0;
+}
+
+static BMM350_INTF_RET_TYPE bmm_write(uint8_t reg, const uint8_t *data, uint32_t len, void *context)
+{
+    uint8_t buffer[8];
+    if (len >= sizeof(buffer)) {
+        return -1;
+    }
+    buffer[0] = reg;
+    memcpy(&buffer[1], data, len);
+    return i2c_write(bus, buffer, len + 1, *(const uint8_t *)context) ? -1 : 0;
+}
+
+static void bmm_delay(uint32_t us, void *context)
+{
+    ARG_UNUSED(context);
+    k_usleep(us);
+}
+
+static struct bmm350_dev bmm = {
+    .read = bmm_read, .write = bmm_write, .delay_us = bmm_delay, .intf_ptr = &bmm_address,
+};
+
+static int configure_compass(struct magnetic_sample *sample)
+{
+    if (!device_is_ready(bus)) {
+        return -ENODEV;
+    }
+    const uint8_t addresses[] = {BMM350_I2C_ADSEL_SET_LOW, BMM350_I2C_ADSEL_SET_HIGH};
+    for (size_t i = 0; i < ARRAY_SIZE(addresses); i++) {
+        bmm_address = addresses[i];
+        uint8_t id;
+        if (bmm350_get_regs(BMM350_REG_CHIP_ID, &id, 1, &bmm) || id != BMM350_CHIP_ID) {
+            continue;
+        }
+        sample->id = id;
+        sample->address = bmm_address;
+        int err = bmm350_init(&bmm);
+        if (!err) {
+            err = bmm350_set_odr_performance(BMM350_DATA_RATE_100HZ, BMM350_AVERAGING_2, &bmm);
+        }
+        if (!err) {
+            err = bmm350_set_powermode(BMM350_NORMAL_MODE, &bmm);
+        }
+        return err ? -EIO : 0;
+    }
+    sample->id = 0;
+    sample->address = QMC_ADDRESS;
+    return configure_qmc(&sample->id);
+}
+
+static int read_bmm(struct magnetic_sample *sample)
+{
+    struct bmm350_mag_temp_data data;
+    if (bmm350_get_compensated_mag_xyz_temp_data(&data, &bmm)) {
+        return -EIO;
+    }
+    sample->x = data.x * BMM_COUNTS_PER_MICROTESLA;
+    sample->y = data.y * BMM_COUNTS_PER_MICROTESLA;
+    sample->z = data.z * BMM_COUNTS_PER_MICROTESLA;
+    return 0;
+}
+
 static void read_magnetometer(void *a, void *b, void *c)
 {
     ARG_UNUSED(a);
@@ -62,7 +158,7 @@ static void read_magnetometer(void *a, void *b, void *c)
     bool configured = false;
     while (true) {
         if (!configured) {
-            sample.error = configure(&sample.id);
+            sample.error = configure_compass(&sample);
             if (sample.error) {
                 publish(&sample);
                 k_sleep(K_SECONDS(1));
@@ -71,43 +167,37 @@ static void read_magnetometer(void *a, void *b, void *c)
             configured = true;
         }
 
-        uint8_t status;
-        int err = i2c_reg_read_byte(bus, QMC_ADDRESS, QMC_STATUS, &status);
-        if (!err && (status & (QMC_READY | QMC_OVERFLOW))) {
-            uint8_t raw[6];
-            err = i2c_burst_read(bus, QMC_ADDRESS, QMC_DATA, raw, sizeof(raw));
-            if (!err && (status & QMC_OVERFLOW)) {
-                sample.error = -ERANGE;
-                publish(&sample);
-            } else if (!err) {
-                sample.x = (int16_t)sys_get_le16(&raw[0]);
-                sample.y = (int16_t)sys_get_le16(&raw[2]);
-                sample.z = (int16_t)sys_get_le16(&raw[4]);
-                sample.error = 0;
+        bool is_bmm = sample.id == BMM350_CHIP_ID;
+        int err = is_bmm ? read_bmm(&sample) : read_qmc(&sample);
+        if (err != -EAGAIN) {
+            sample.error = err;
+            if (!err) {
                 sample.sequence++;
                 sample.time_ms = k_uptime_get_32();
-                publish(&sample);
             }
-        }
-
-        if (err) {
-            sample.error = err;
             publish(&sample);
+        }
+        if (err && err != -EAGAIN && err != -ERANGE) {
             configured = false;
             k_sleep(K_SECONDS(1));
         } else {
-            k_sleep(K_MSEC(10));
+            k_sleep(K_MSEC(is_bmm ? 20 : 10));
         }
     }
 }
 
 /* The IMU and BLE trainer path never wait on the external bus. */
-K_THREAD_DEFINE(yacht_magnetometer, 1024, read_magnetometer, NULL, NULL, NULL,
+K_THREAD_DEFINE(yacht_magnetometer, 2048, read_magnetometer, NULL, NULL, NULL,
                 K_LOWEST_APPLICATION_THREAD_PRIO, 0, 3000);
 
 #ifdef YACHT_MAG_CALIBRATED
 #include "yacht_mag_calibration.h"
 #include <math.h>
+
+/* Headers generated before sensor tagging were for the QMC5883L. */
+#ifndef YACHT_MAG_CALIBRATION_SENSOR_ID
+#define YACHT_MAG_CALIBRATION_SENSOR_ID QMC_EXPECTED_ID
+#endif
 
 enum magnetic_sample_result magnetometer_heading_sample(struct vector accel, uint32_t *sequence,
                                  struct vector *field, float *dt, uint32_t *time_ms)
@@ -118,7 +208,8 @@ enum magnetic_sample_result magnetometer_heading_sample(struct vector accel, uin
     }
     uint32_t samples_elapsed = sample.sequence - *sequence;
     *sequence = sample.sequence;
-    if (sample.error || k_uptime_get_32() - sample.time_ms > 40) {
+    if (sample.error || sample.id != YACHT_MAG_CALIBRATION_SENSOR_ID ||
+        k_uptime_get_32() - sample.time_ms > 40) {
         return MAG_STALE;
     }
 

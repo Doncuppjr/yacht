@@ -553,8 +553,8 @@ static void usb_commands(void)
             printk("YTIME %u\n", now_us());
         } else if (!strcmp(command, "MAG")) {
             struct magnetic_sample sample = magnetometer_latest();
-            printk("YMAG id=%02x err=%d seq=%u age=%u x=%d y=%d z=%d ax=%d ay=%d az=%d\n",
-                   sample.id, sample.error, sample.sequence,
+            printk("YMAG id=%02x addr=%02x err=%d seq=%u age=%u x=%d y=%d z=%d ax=%d ay=%d az=%d\n",
+                   sample.id, sample.address, sample.error, sample.sequence,
                    k_uptime_get_32() - sample.time_ms, sample.x, sample.y, sample.z,
                    (int)(latest_accel.x * 1000), (int)(latest_accel.y * 1000),
                    (int)(latest_accel.z * 1000));

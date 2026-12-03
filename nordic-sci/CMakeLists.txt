@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.20.0)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(yacht_sci)
-target_sources(app PRIVATE src/main.c src/orientation.c src/usb_rx.c src/magnetometer.c)
+target_sources(app PRIVATE src/main.c src/orientation.c src/usb_rx.c src/magnetometer.c
+                           drivers/bmm350/bmm350.c)
+target_include_directories(app PRIVATE drivers/bmm350)
 execute_process(COMMAND git rev-parse --short=8 HEAD
                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
                 OUTPUT_VARIABLE trainer_build_id OUTPUT_STRIP_TRAILING_WHITESPACE

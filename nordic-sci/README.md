@@ -17,14 +17,18 @@ and ANCHOR forwarded valid frames. The first firmware trials enumerated over
 USB, but the CDC receiver stalled until interrupt-driven receive was enabled.
 The targeted virtual USB regression reproduces the stall and checks the fix.
 
-## Optional QMC5883L heading reference
+## Optional magnetometer heading reference
 
-Connect the QMC5883L breakout to 3.3 V and GND, with SDA on D4 and SCL
-on D5. Attach it rigidly to the XIAO in the final mounting position.
-The external I²C bus runs in a separate thread. The onboard IMU and the
-trainer path continue if the compass is missing. The `MAG` USB command
-reports the chip ID, read error, sample age and raw axes. For a QMC5883L
-at I²C address `0x0d`, expect `id=ff`, `err=0`, and an increasing sequence.
+Connect the BMM350 or QMC5883L breakout to 3.3 V and GND, with SDA on
+D4 and SCL on D5. Attach it rigidly to the XIAO in the final mounting
+position. The external I²C bus runs in a separate thread. The onboard IMU
+and trainer path continue if the compass is missing.
+
+The USB `MAG` command reports the chip ID, I²C address, read error, sample
+age and axes. Expect `id=33` for a BMM350 at `0x14` or `0x15` and `id=ff`
+for a QMC5883L at `0x0d`, with `err=0` and an increasing sequence.
+BMM350 axes are reported in hundredths of a microtesla and QMC5883L axes
+use the sensor's raw counts.
 
 Flash a regular build and install the host tool dependencies with
 `python3 -m pip install numpy pyserial`. With the tracker away from
@@ -40,7 +44,8 @@ and include tilted poses with varied roll, pitch and yaw. The tool uses
 the paired gravity readings to learn the compass mounting rotation into
 the IMU frame. It fits hard-iron offset and a full soft-iron matrix, and
 rejects sparse or inconsistent data. To re-fit saved readings, omit
-`--port`. Recalibrate after moving the sensor or changing nearby hardware.
+`--port`. Recalibrate after replacing or moving the sensor or changing nearby hardware.
+The firmware applies the header only to the matching sensor type.
 
 To install the calibration, append
 `-- -DYACHT_MAG_CALIBRATION=/absolute/path/yacht-mag.h` to the build command
