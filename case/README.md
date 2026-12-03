@@ -1,6 +1,6 @@
 # YACHT enclosure and mounts
 
-The [current compass-stack enclosure prototype](nordic-yacht-enclosure-prototype.stl) is described in the [BOM](../BOM.md). The earlier XIAO Sense mounts below use different hardware layouts. Check fit against your assembly.
+The [compass-stack enclosure prototype](nordic-yacht-enclosure-prototype.stl) was sized for the QMC5883L GY-271 breakout. Check the fit with your BMM350 breakout using the [BOM](../BOM.md). The XIAO Sense mounts below use different hardware layouts.
 
 ## Xiao BLE Sense
 

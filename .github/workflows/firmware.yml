@@ -29,6 +29,10 @@ jobs:
         run: west build --no-sysbuild -b xiao_ble/nrf52840/sense -d build/yacht nordic-sci
       - name: Verify SCI is enabled
         run: grep -qx 'CONFIG_BT_SHORTER_CONNECTION_INTERVALS=y' build/yacht/zephyr/.config
+      - name: Verify the BMM350 driver is linked
+        run: |
+          grep -Eq "[[:space:]]bmm350_init$" build/yacht/zephyr/zephyr.map
+          grep -Eq "[[:space:]]bmm350_get_compensated_mag_xyz_temp_data$" build/yacht/zephyr/zephyr.map
       - uses: actions/upload-artifact@v4
         with:
           name: yacht-xiao-nrf52840-sense

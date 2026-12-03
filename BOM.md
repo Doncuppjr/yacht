@@ -1,14 +1,14 @@
 # YACHT bill of materials
 
-For one native Nordic YACHT head tracker with a QMC5883L heading reference.
+For one native Nordic YACHT head tracker with the current BMM350 heading reference.
 
 | Qty | Part | Specification and source |
 | ---: | --- | --- |
 | 1 | Seeed Studio XIAO nRF52840 **Sense** | [Seeed SKU `102010469`](https://www.seeedstudio.com/Seeed-XIAO-BLE-Sense-nRF52840-p-5253.html). The onboard IMU supplies the gyro and accelerometer data used by YACHT. |
-| 1 | QMC5883L compass breakout | [AITRIP GY-271, ASIN `B08ZHKDJHD`](https://www.amazon.com/dp/B08ZHKDJHD). YACHT expects the QMC5883L at I²C address `0x0D`. The listing contains multiple boards; one is used per tracker. |
+| 1 | BMM350 compass breakout | Use a [Bosch BMM350](https://www.bosch-sensortec.com/en/products/motion-sensors/magnetometers/bmm350) breakout compatible with 3.3 V power and I²C logic. The tested tracker uses address `0x14`. Firmware also detects `0x15`. |
 | 1 | 302020 1S Li‑Po pouch cell | 3.7 V nominal, 4.2 V charge termination. Select the **302020** size at the [specified battery listing, ASIN `B0GZ98JRZ2`](https://www.amazon.com/dp/B0GZ98JRZ2). The nominal cell body is **3 × 20 × 20 mm**. Check the selected variant's capacity and the finished size with its leads and protection circuit. [302020 size reference](https://www.dnkpower.com/lithium-polymer-battery-lipo-battery/). |
 | 1 | Printed enclosure prototype | [Enclosure STL](case/nordic-yacht-enclosure-prototype.stl). See the fit checks below. |
-| 1 set | Stack pins and hookup wire | Use 2.54 mm pins for the aligned compass signal pads and short wires where needed. Attach the compass rigidly to the XIAO. |
+| 1 set | Stack pins and hookup wire | Use short wires or matching headers for the chosen breakout. Attach the compass rigidly to the XIAO. |
 
 ## Compass and battery connections
 
@@ -30,10 +30,14 @@ specifies approximately 50 mA or 100 mA depending on `P0.13`. Use a setting
 within the selected cell's specified limits. If the cell's charge rating is
 unavailable, confirm it before plugging in USB with the cell attached.
 
-## Assembly photos
+The firmware polls the compass over I²C, so the breakout interrupt pin can be
+left unconnected. After swapping a compass, [recalibrate the assembled tracker](nordic-sci/README.md#optional-magnetometer-heading-reference).
 
-The `DRDY` pad is unused in this build. YACHT checks for new compass samples over
-I²C.
+## Earlier QMC5883L assembly photos
+
+These photos show the earlier AITRIP GY-271 breakout. The firmware still
+supports the QMC5883L at `0x0D`. Use the pin labels and dimensions of your
+BMM350 breakout when assembling the current stack.
 
 <img src="doc/images/nordic-yacht/compass-stack-top.jpg" alt="GY-271 compass above the XIAO Sense with the pad labels and USB-C port visible" width="460">
 
@@ -53,8 +57,7 @@ The STL has external bounds of **16.5 × 31 × 24 mm** when imported in
 millimeters. Test-fit the board stack and the actual cell, including its
 protection board and wire exit. Check USB-C and reset access, wire strain relief,
 and how the enclosure is retained on the goggles. Leave clearance around the
-battery pouch to avoid compression or pinching. The file records the current
-prototype geometry and awaits a fit revision.
+battery pouch to avoid compression or pinching. The prototype was sized for the earlier GY-271 stack. Fit depends on the dimensions of the chosen BMM350 breakout.
 
 Build and calibrate with the [Nordic YACHT guide](nordic-sci/README.md).
 See the [ANCHOR BOM](https://github.com/Doncuppjr/anchor/blob/main/BOM.md) for the radio-side module.

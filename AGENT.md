@@ -27,7 +27,8 @@ per-device calibration outputs out of Git history.
 ## Firmware and hardware checks
 
 - Keep the 200 Hz IMU and trainer path independent of the external compass
-  thread. The BMM350 and QMC5883L use `D4` for SDA, `D5` for SCL, 3V3 and ground.
+  thread. The current BMM350 and earlier QMC5883L use `D4` for SDA,
+  `D5` for SCL, 3V3 and ground.
   The driver currently polls for new compass samples over I²C. `D3` is the
   proposed GPIO for DRDY interrupt support.
 - Keep compass and goggle alignment calibration specific to the assembled

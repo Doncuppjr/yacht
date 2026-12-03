@@ -19,8 +19,8 @@ The targeted virtual USB regression reproduces the stall and checks the fix.
 
 ## Optional magnetometer heading reference
 
-Connect the BMM350 or QMC5883L breakout to 3.3 V and GND, with SDA on
-D4 and SCL on D5. Attach it rigidly to the XIAO in the final mounting
+Connect the BMM350 breakout to 3.3 V and GND, with SDA on D4 and SCL on D5.
+Earlier QMC5883L breakouts use the same connections. Attach it rigidly to the XIAO in the final mounting
 position. The external I²C bus runs in a separate thread. The onboard IMU
 and trainer path continue if the compass is missing.
 
@@ -148,9 +148,17 @@ python3 nordic-sci/tools/calibrate_head_mount.py mount.csv --header /absolute/pa
 Build and flash with `-DYACHT_HEAD_MOUNT_CALIBRATION=/absolute/path/yacht-goggles.h`.
 This aligns the leveled pitch and roll axes to the actual goggles. Repeat
 the capture if the tracker mount rotates relative to the goggles. The
-compass fit still describes the QMC5883L's orientation relative to the IMU.
+compass fit describes the installed compass's orientation relative to the IMU.
 
-### QMC5883L hardware results
+### BMM350 hardware check
+
+The calibrated goggle-mounted tracker detected the BMM350 at `0x14`
+(`id=33`). Yacht accepted more than 2,100 compass samples with zero I²C
+errors during the yaw, pitch and roll confirmation run. The fused heading
+finished 0.12° from the onboard compass reading at center. This figure
+measures agreement with the compass.
+
+### Earlier QMC5883L hardware results
 
 The XIAO nRF52840 Sense bench build was tested with a QMC5883L soldered to
 D4/D5 and then mounted on goggles. The calibrated configuration uses

@@ -1,8 +1,8 @@
 # YACHT
 
 YACHT is a head tracker for the Seeed Studio XIAO nRF52840 Sense. Its onboard
-gyro and accelerometer track head motion. A calibrated BMM350 or QMC5883L can provide
-a long-term heading reference. YACHT sends FrSky-compatible trainer frames
+gyro and accelerometer track head motion. A calibrated BMM350 provides an optional
+long-term heading reference. Earlier QMC5883L builds are also supported. YACHT sends FrSky-compatible trainer frames
 to ANCHOR over Bluetooth LE with Shorter Connection Intervals (SCI).
 
 - [Bill of materials, wiring and assembly photos](BOM.md)
