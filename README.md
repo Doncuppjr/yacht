@@ -6,6 +6,7 @@ long-term heading reference. Earlier QMC5883L builds are also supported. YACHT s
 to ANCHOR over Bluetooth LE with Shorter Connection Intervals (SCI).
 
 - [Bill of materials, wiring and assembly photos](BOM.md)
+- [Custom tracker and wireless cradle proposal for 7Semi](doc/7semi-proposal.md)
 - [Build, flash and calibrate YACHT](nordic-sci/README.md)
 - [Set up the TX15 and the Head Tracker App](https://github.com/Doncuppjr/edgetx/blob/main/docs/demos/TX15-ANCHOR-YACHT-PIPELINE.md)
 - [ANCHOR radio module](https://github.com/Doncuppjr/anchor)
