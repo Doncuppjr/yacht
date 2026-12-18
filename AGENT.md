@@ -3,7 +3,9 @@
 YACHT is the Nordic Bluetooth LE head tracker. ANCHOR is the separate
 trainer bridge and EdgeTX runs on the radio. Supported firmware uses
 Shorter Connection Intervals (SCI). Use the Seeed XIAO nRF52840 Sense
-for its onboard IMU. nRF54L15 and nRF54LM20A support is planned.
+for its onboard IMU. A XIAO nRF54L15 Sense with an external BMM350 is
+bench-tested with Anchor on NCS 3.4.3. Check the shipped CI target list
+before assuming a bench target has a release build.
 
 ## Build and flash
 
@@ -36,7 +38,9 @@ per-device calibration outputs out of Git history.
   `YACHT_HEAD_MOUNT_CALIBRATION` to provide the headers. Enable diagnostic
   timing and motion traces only for the bench runs that use them.
 - When changing the trainer path, check `STATUS` for active subscription,
-  LE 2M and the negotiated 875 µs interval with a compatible ANCHOR.
+  LE 2M and a negotiated 2.5 ms SCI interval with ANCHOR for the standard
+  Mk3/RIO combined-load bench. Use 875 µs only for deliberate short-interval
+  experiments.
   Preserve the trainer frame format and the separation between trainer
   channels and diagnostics used by the Head Tracker App.
 - For USB receive changes, run the documented
@@ -45,3 +49,22 @@ per-device calibration outputs out of Git history.
   [Nordic firmware and calibration guide](nordic-sci/README.md) ·
   [BOM and assembly photos](BOM.md) ·
   [EdgeTX integration guide](https://github.com/Doncuppjr/edgetx/blob/main/docs/demos/TX15-ANCHOR-YACHT-PIPELINE.md)
+
+## RIO and mixed-link decisions
+
+- Keep the tracker cadence independent of phone BLE, audio, trainer and GPS.
+  Use negotiated SCI and PHY readback. Report accepted poses and matched
+  mixer samples separately when measuring loss.
+- The standard Mk3 regression uses Yacht at 2.5 ms SCI on LE 2M and an
+  independent 200 Hz radio-to-RIO Monitor feed. Faster phone-side test
+  intervals consumed overlapping Anchor radio slots. Work on phone pacing
+  without changing the reference Yacht interval.
+- Keep each pose's source timing through the pipeline. A missed send can
+  recover with the newest available pose without replaying stale motions.
+  Verify link recovery and mixer freshness with the actual tracker and
+  Anchor builds. Record the clock-alignment error and sample count.
+- Validate the IMU-to-magnetometer axes and calibration after changing
+  the sensor or mounting. Keep the installed assembly's calibration with
+  that device. Use the exact documented breakout and wiring in the BOM.
+
+[Anchor scheduling and UART bench findings](https://github.com/Doncuppjr/anchor/blob/main/AGENT.md)
