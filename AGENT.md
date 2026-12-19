@@ -71,6 +71,6 @@ per-device calibration outputs out of Git history.
 
 ## Hardware direction
 
-Prioritize a compact Nordic tracker using the XIAO nRF54L15 Sense and an external BMM350 as the bring-up reference. The nRF54L15 port was exercised on the Mk3 bench with SDK 3.4.3. Keep main's published nRF52840 image and the bench port clearly labeled until CI builds both. Compare the existing IMU with faster candidates using timestamps, pose age, stationary noise and power before changing the 2.5 ms SCI reference.
+Use the XIAO nRF54L15 Sense and external BMM350 as the bring-up reference. The manufacturing proposal calls for a sealed nRF54L15 WLCSP tracker with an LSM6DSV16X, BMM350 and a separate inductive charging cradle. The nRF54L15 port was exercised on the Mk3 bench with SDK 3.4.3. Keep main's published nRF52840 image and the bench port clearly labeled until CI builds both. Compare the existing IMU with faster candidates using timestamps, pose age, stationary noise and power before changing the 2.5 ms SCI reference.
 
 Keep DRDY provision and independent magnetometer sampling in new designs. Before changing magnetic correction, validate the mounted IMU-to-magnetometer transform and repeat the assembled calibration. Update the BOM and proposal whenever production assumptions change. [Hardware brief and first-article checks](doc/hardware-proposal.md)

@@ -64,4 +64,4 @@ battery pouch to avoid compression or pinching. The prototype was sized for the 
 Build and calibrate with the [Nordic YACHT guide](nordic-sci/README.md).
 See the [ANCHOR BOM](https://github.com/Doncuppjr/anchor/blob/main/BOM.md) for the radio-side module.
 
-The [hardware proposal](doc/hardware-proposal.md) describes a XIAO-compatible first article and an optional integrated tracker.
+The [hardware proposal](doc/hardware-proposal.md) describes the proposed sealed Nordic tracker and its wireless charging cradle.
