@@ -281,3 +281,7 @@ before notification submission. The harness matches the TX15 decoder
 sequence and the first CRC-valid receiver frame with the expected marker
 and roll. The receiver timestamp is taken when the frame is read from the
 host UART. Software timing and USB clock alignment contribute uncertainty.
+
+## nRF54L15 reference bench
+
+The Mk3 bench port uses `xiao_nrf54l15/nrf54l15/cpuapp` on SDK 3.4.3 and an external BMM350. Use the bench source that adds this board, program the matching HEX through the onboard CMSIS-DAP, and check `MAG` and `STATUS` after startup. The current main workflow builds the nRF52840 Sense image above. The historical 875 µs measurement is a short-interval result. The mixed-link Mk3 reference is 2.5 ms SCI on LE 2M. [Hardware comparison and wiring](../BOM.md)

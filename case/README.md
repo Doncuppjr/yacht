@@ -64,3 +64,5 @@ Please check `XiaoBle2.3mf` file and pictures for placement and wiring hints.
 <img src="XiaoBle2Open.jpg" title="XIAO + SSD1306 128x32 on Fatshark Goggles, wiring" style="float: right;"/>
 </td></tr>
 </table>
+
+For new CAD, the measured reference goggle strap is 20 mm wide by about 2.7 mm thick. Measure the actual strap and both installed components before finalizing clearances. Keep USB-C and reset accessible. Provide strain relief and separate support for the PCB stack and battery pouch. [Hardware proposal](../doc/hardware-proposal.md)
