@@ -68,3 +68,9 @@ per-device calibration outputs out of Git history.
   that device. Use the exact documented breakout and wiring in the BOM.
 
 [Anchor scheduling and UART bench findings](https://github.com/Doncuppjr/anchor/blob/main/AGENT.md)
+
+## Hardware direction
+
+Prioritize a compact Nordic tracker using the XIAO nRF54L15 Sense and an external BMM350 as the bring-up reference. The nRF54L15 port was exercised on the Mk3 bench with SDK 3.4.3. Keep main's published nRF52840 image and the bench port clearly labeled until CI builds both. Compare the existing IMU with faster candidates using timestamps, pose age, stationary noise and power before changing the 2.5 ms SCI reference.
+
+Keep DRDY provision and independent magnetometer sampling in new designs. Before changing magnetic correction, validate the mounted IMU-to-magnetometer transform and repeat the assembled calibration. Update the BOM and proposal whenever production assumptions change. [Hardware brief and first-article checks](doc/hardware-proposal.md)

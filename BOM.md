@@ -1,11 +1,12 @@
 # YACHT bill of materials
 
-For one native Nordic YACHT head tracker with the current BMM350 heading reference.
+The original nRF52840 release assembly and the current nRF54L15 bench use an external BMM350. Select the matching firmware and confirm the board revision before wiring.
 
 | Qty | Part | Specification and source |
 | ---: | --- | --- |
 | 1 | Seeed Studio XIAO nRF52840 **Sense** | [Seeed SKU `102010469`](https://www.seeedstudio.com/Seeed-XIAO-BLE-Sense-nRF52840-p-5253.html). The onboard IMU supplies the gyro and accelerometer data used by YACHT. |
-| 1 | 7Semi BMM350 compass breakout | [7Semi SKU `ES-12268`](https://7semi.com/7semi-bmm350-3-axis-magnetometer-sensor-breakout-for-ar-vr/). Use 3.3 V power and I²C. YACHT detected this board at `0x14` with chip ID `0x33`. The listing gives `0x10`. Check the installed board with the USB `MAG` command. Firmware probes `0x14` and `0x15`. |
+| 1 alternative | Seeed Studio XIAO nRF54L15 **Sense** | Current Mk3 bench, with onboard six-axis IMU and external BMM350. Use the pin map for the actual board revision and the matching bench firmware. [Seeed hardware guide](https://wiki.seeedstudio.com/xiao_nrf54l15_sense_getting_started/) |
+| 1 | 7Semi BMM350 compass breakout | [7Semi SKU `ES-12268`](https://7semi.com/7semi-bmm350-3-axis-magnetometer-sensor-breakout-for-ar-vr/). Use 3.3 V power and I²C. YACHT detected this board at `0x14` with chip ID `0x33`. Confirm the address on the installed revision with the USB `MAG` command. Firmware probes `0x14` and `0x15`. |
 | 1 | 302020 1S Li‑Po pouch cell | 3.7 V nominal, 4.2 V charge termination. Select the **302020** size at the [specified battery listing, ASIN `B0GZ98JRZ2`](https://www.amazon.com/dp/B0GZ98JRZ2). The nominal cell body is **3 × 20 × 20 mm**. Check the selected variant's capacity and the finished size with its leads and protection circuit. [302020 size reference](https://www.dnkpower.com/lithium-polymer-battery-lipo-battery/). |
 | 1 | Printed enclosure prototype | [Enclosure STL](case/nordic-yacht-enclosure-prototype.stl). See the fit checks below. |
 | 1 set | Stack pins and hookup wire | Use short wires or matching headers for the chosen breakout. Attach the compass rigidly to the XIAO. |
@@ -16,6 +17,7 @@ For one native Nordic YACHT head tracker with the current BMM350 heading referen
 | --- | --- |
 | `D4` | Compass `SDA` |
 | `D5` | Compass `SCL` |
+| `D3` | Reserved for a future compass DRDY interrupt. The released driver polls. |
 | `3V3` | Compass supply |
 | `GND` | Compass ground |
 | `BAT+` and `BAT−` | Cell positive and negative respectively |
@@ -61,3 +63,5 @@ battery pouch to avoid compression or pinching. The prototype was sized for the 
 
 Build and calibrate with the [Nordic YACHT guide](nordic-sci/README.md).
 See the [ANCHOR BOM](https://github.com/Doncuppjr/anchor/blob/main/BOM.md) for the radio-side module.
+
+The [hardware proposal](doc/hardware-proposal.md) describes a XIAO-compatible first article and an optional integrated tracker.
